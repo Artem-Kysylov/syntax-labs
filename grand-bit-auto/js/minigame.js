@@ -1,0 +1,241 @@
+// Grand Bit Auto VI :: "KEY CLONER" hijack mini-game for locked vehicles
+// Redesigned to be sequential (one row at a time) with clear feedback.
+
+import {
+  CANVAS_WIDTH, CANVAS_HEIGHT, KEY_CLONER_TIME_LIMIT, KEY_CLONER_ZONE_WIDTH,
+  KEY_CLONER_SOLVE_BONUS, KEY_CLONER_MISS_PENALTY,
+} from './constants.js';
+import { Dir } from './input.js';
+import { clamp, randRange } from './utils.js';
+
+// Fixed sequence, shown as "1. [W]  2. [A]  3. [S]  4. [D]"
+const DIR_ORDER = [Dir.UP, Dir.LEFT, Dir.DOWN, Dir.RIGHT];
+const DIR_GLYPH = { [Dir.UP]: 'W', [Dir.DOWN]: 'S', [Dir.LEFT]: 'A', [Dir.RIGHT]: 'D' };
+
+let sharedAudioCtx = null;
+function getAudioCtx() {
+  if (!sharedAudioCtx) {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (AC) sharedAudioCtx = new AC();
+  }
+  if (sharedAudioCtx && sharedAudioCtx.state === 'suspended') {
+    sharedAudioCtx.resume();
+  }
+  return sharedAudioCtx;
+}
+
+function playBeep(freq, duration = 0.09) {
+  const ctx = getAudioCtx();
+  if (!ctx) return;
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.type = 'square';
+  osc.frequency.setValueAtTime(freq, ctx.currentTime);
+  gain.gain.setValueAtTime(0.18, ctx.currentTime);
+  gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + duration);
+  osc.connect(gain);
+  gain.connect(ctx.destination);
+  osc.start();
+  osc.stop(ctx.currentTime + duration);
+}
+
+function playMissThud() {
+  const ctx = getAudioCtx();
+  if (!ctx) return;
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.type = 'sawtooth';
+  osc.frequency.setValueAtTime(140, ctx.currentTime);
+  gain.gain.setValueAtTime(0.12, ctx.currentTime);
+  gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.12);
+  osc.connect(gain);
+  gain.connect(ctx.destination);
+  osc.start();
+  osc.stop(ctx.currentTime + 0.12);
+}
+
+export class KeyClonerGame {
+  constructor(vehicleName) {
+    this.vehicleName = vehicleName;
+    this.timeRemaining = KEY_CLONER_TIME_LIMIT;
+    this.finished = false;
+    this.success = false;
+    this.activeIndex = 0;
+    this.bars = DIR_ORDER.map((dir, i) => ({
+      dir,
+      speed: randRange(1.6, 2.4),
+      phase: randRange(0, Math.PI * 2),
+      pos: 0,
+      zoneCenter: randRange(0.3, 0.7),
+      solved: false,
+      t: 0,
+      flashTimer: 0,
+      missTimer: 0,
+      missCooldown: 0,
+    }));
+  }
+
+  get activeBar() {
+    return this.bars[this.activeIndex];
+  }
+
+  update(dt) {
+    if (this.finished) return;
+    this.timeRemaining -= dt;
+
+    const bar = this.activeBar;
+    if (bar && !bar.solved) {
+      bar.t += dt;
+      bar.pos = (Math.sin(bar.t * bar.speed + bar.phase) + 1) / 2;
+      if (bar.flashTimer > 0) bar.flashTimer -= dt;
+      if (bar.missTimer > 0) bar.missTimer -= dt;
+      if (bar.missCooldown > 0) bar.missCooldown -= dt;
+    }
+
+    if (this.timeRemaining <= 0) {
+      this.timeRemaining = 0;
+      this.finish(false);
+    }
+  }
+
+  handleDirPress(dir) {
+    if (this.finished) return;
+    const bar = this.activeBar;
+    if (!bar || bar.dir !== dir) return;
+
+    const dMin = bar.zoneCenter - KEY_CLONER_ZONE_WIDTH / 2;
+    const dMax = bar.zoneCenter + KEY_CLONER_ZONE_WIDTH / 2;
+
+    if (bar.pos >= dMin && bar.pos <= dMax) {
+      bar.solved = true;
+      bar.flashTimer = 0.35;
+      playBeep(420 + this.activeIndex * 110);
+      this.timeRemaining = Math.min(KEY_CLONER_TIME_LIMIT, this.timeRemaining + KEY_CLONER_SOLVE_BONUS);
+      this.activeIndex += 1;
+      if (this.activeIndex >= this.bars.length) {
+        this.finish(true);
+      }
+    } else if (bar.missCooldown <= 0) {
+      // Debounced so a frantic mash only nudges the timer once per beat,
+      // rather than compounding into an unwinnable drain.
+      bar.missTimer = 0.2;
+      bar.missCooldown = 0.3;
+      this.timeRemaining = Math.max(0, this.timeRemaining - KEY_CLONER_MISS_PENALTY);
+      playMissThud();
+    }
+  }
+
+  finish(success) {
+    this.finished = true;
+    this.success = success;
+  }
+
+  draw(ctx) {
+    ctx.save();
+    ctx.fillStyle = 'rgba(5,3,14,0.82)';
+    ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+
+    const panelW = 440;
+    const panelH = 300;
+    const px = CANVAS_WIDTH / 2 - panelW / 2;
+    const py = CANVAS_HEIGHT / 2 - panelH / 2;
+
+    ctx.fillStyle = 'rgba(15,10,30,0.95)';
+    ctx.fillRect(px, py, panelW, panelH);
+    ctx.strokeStyle = '#ff2bd6';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(px, py, panelW, panelH);
+
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#ff2bd6';
+    ctx.font = '16px "Press Start 2P", monospace';
+    ctx.fillText('KEY CLONER', CANVAS_WIDTH / 2, py + 32);
+
+    ctx.font = '8px "Press Start 2P", monospace';
+    ctx.fillStyle = '#9ad9ff';
+    ctx.fillText(`HIJACKING: ${this.vehicleName.toUpperCase()}`, CANVAS_WIDTH / 2, py + 52);
+
+    const barW = panelW - 120;
+    const barX = CANVAS_WIDTH / 2 - barW / 2;
+    const startY = py + 74;
+    const rowH = 40;
+    const barH = 18;
+
+    this.bars.forEach((bar, i) => {
+      const y = startY + i * rowH;
+      const isActive = i === this.activeIndex && !this.finished;
+      const isDone = bar.solved;
+      const isFuture = !isActive && !isDone;
+
+      // Step label "1.", "2.", ...
+      ctx.font = '10px "Press Start 2P", monospace';
+      ctx.textAlign = 'right';
+      ctx.fillStyle = isActive ? '#ffffff' : isDone ? '#50ffa0' : '#5a5570';
+      ctx.fillText(`${i + 1}.`, barX - 34, y + barH / 2 + 4);
+
+      // Key glyph badge
+      ctx.strokeStyle = isActive ? '#00eaff' : isDone ? '#50ffa0' : '#4a4660';
+      ctx.lineWidth = isActive ? 2.4 : 1.2;
+      ctx.strokeRect(barX - 26, y - 3, 20, barH + 6);
+      ctx.font = '11px "Press Start 2P", monospace';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = isActive ? '#00eaff' : isDone ? '#50ffa0' : '#5a5570';
+      ctx.fillText(DIR_GLYPH[bar.dir], barX - 16, y + barH / 2 + 4);
+
+      // Bar track
+      ctx.globalAlpha = isFuture ? 0.35 : 1;
+      ctx.strokeStyle = isActive ? '#00eaff' : 'rgba(255,255,255,0.3)';
+      ctx.lineWidth = isActive ? 2 : 1;
+      ctx.strokeRect(barX, y, barW, barH);
+
+      const zoneX = barX + (bar.zoneCenter - KEY_CLONER_ZONE_WIDTH / 2) * barW;
+      const zoneW = KEY_CLONER_ZONE_WIDTH * barW;
+
+      if (isDone) {
+        ctx.fillStyle = bar.flashTimer > 0
+          ? `rgba(80,255,160,${0.6 + Math.sin(bar.flashTimer * 40) * 0.4})`
+          : 'rgba(80,255,160,0.85)';
+        ctx.fillRect(barX, y, barW, barH);
+      } else {
+        ctx.fillStyle = isActive ? 'rgba(80,255,160,0.45)' : 'rgba(0,234,255,0.2)';
+        if (bar.missTimer > 0) ctx.fillStyle = 'rgba(255,60,60,0.5)';
+        ctx.fillRect(zoneX, y, zoneW, barH);
+
+        if (isActive) {
+          const markerX = barX + bar.pos * barW;
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(markerX - 2, y - 4, 4, barH + 8);
+        }
+      }
+      ctx.globalAlpha = 1;
+    });
+
+    // Active prompt
+    const activeBar = this.activeBar;
+    if (activeBar && !this.finished) {
+      const promptPulse = 0.7 + Math.sin(Date.now() / 140) * 0.3;
+      ctx.font = '9px "Press Start 2P", monospace';
+      ctx.fillStyle = `rgba(255,204,0,${promptPulse})`;
+      ctx.textAlign = 'center';
+      ctx.fillText(
+        `PRESS [${DIR_GLYPH[activeBar.dir]}] INSIDE THE GREEN ZONE`,
+        CANVAS_WIDTH / 2,
+        startY + this.bars.length * rowH + 10
+      );
+    }
+
+    const timeFrac = clamp(this.timeRemaining / KEY_CLONER_TIME_LIMIT, 0, 1);
+    const ty = py + panelH - 34;
+    ctx.strokeStyle = 'rgba(255,255,255,0.4)';
+    ctx.strokeRect(barX, ty, barW, 10);
+    ctx.fillStyle = timeFrac < 0.3 ? '#ff3b3b' : '#ffcc00';
+    ctx.fillRect(barX, ty, barW * timeFrac, 10);
+
+    ctx.font = '7px "Press Start 2P", monospace';
+    ctx.fillStyle = '#cfcfe0';
+    ctx.textAlign = 'center';
+    ctx.fillText('HIT EACH SIGNAL IN ORDER WITH WASD / ARROWS', CANVAS_WIDTH / 2, py + panelH - 12);
+
+    ctx.restore();
+  }
+}

@@ -1,0 +1,36 @@
+* {
+  box-sizing: border-box;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  background: #05030d;
+  overflow: hidden;
+}
+
+body {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: 'Press Start 2P', monospace;
+}
+
+#game-stage {
+  position: relative;
+  line-height: 0;
+}
+
+#game-canvas {
+  background: #05030d;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+  max-width: 100vw;
+  max-height: 100vh;
+  outline: none;
+  cursor: default;
+  border: 2px solid #1a1430;
+  box-shadow: 0 0 40px rgba(255, 0, 170, 0.15), 0 0 80px rgba(0, 234, 255, 0.08);
+}
