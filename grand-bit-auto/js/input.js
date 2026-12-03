@@ -52,14 +52,6 @@ export class InputManager {
     return null;
   }
 
-  justPressedDirs() {
-    const dirs = [];
-    for (const code of this.justPressed) {
-      if (DIR_KEYS[code]) dirs.push(DIR_KEYS[code]);
-    }
-    return dirs;
-  }
-
   dirHeld() {
     let x = 0;
     let y = 0;
@@ -75,6 +67,15 @@ export class InputManager {
   }
 
   endFrame() {
+    this.justPressed.clear();
+  }
+
+  // Drops all held/just-pressed key state. Used when entering a context (like
+  // the Key Cloner minigame) that reuses WASD for discrete per-step presses --
+  // without this, a WASD key still held from walking up to the vehicle never
+  // re-fires as a fresh press, so whichever row needs that key looks dead.
+  reset() {
+    this.held.clear();
     this.justPressed.clear();
   }
 }

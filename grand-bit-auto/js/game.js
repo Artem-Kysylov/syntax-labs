@@ -155,7 +155,9 @@ export class Game {
           : `[E] ENTER ${nearVehicle.def.name.toUpperCase()}`;
         if (this.input.wasPressed('KeyE')) {
           if (nearVehicle.locked) {
+            this.input.reset();
             this.minigame = new KeyClonerGame(nearVehicle.def.name);
+            this.minigame.attach();
             this.minigameVehicle = nearVehicle;
             this.state = SceneState.KEY_CLONER;
           } else {
@@ -170,10 +172,8 @@ export class Game {
 
   updateKeyCloner(dt) {
     this.minigame.update(dt);
-    for (const d of this.input.justPressedDirs()) {
-      this.minigame.handleDirPress(d);
-    }
     if (this.minigame.finished) {
+      this.minigame.detach();
       if (this.minigame.success) {
         this.minigameVehicle.locked = false;
         this.boardVehicle(this.minigameVehicle);

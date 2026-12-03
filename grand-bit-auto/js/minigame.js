@@ -12,6 +12,15 @@ import { clamp, randRange } from './utils.js';
 const DIR_ORDER = [Dir.UP, Dir.LEFT, Dir.DOWN, Dir.RIGHT];
 const DIR_GLYPH = { [Dir.UP]: 'W', [Dir.DOWN]: 'S', [Dir.LEFT]: 'A', [Dir.RIGHT]: 'D' };
 
+// Physical key -> direction, keyed off e.code so it's unaffected by OS
+// keyboard layout (Cyrillic, etc.) or CapsLock, which e.key is not.
+const CODE_TO_DIR = {
+  KeyW: Dir.UP, ArrowUp: Dir.UP,
+  KeyA: Dir.LEFT, ArrowLeft: Dir.LEFT,
+  KeyS: Dir.DOWN, ArrowDown: Dir.DOWN,
+  KeyD: Dir.RIGHT, ArrowRight: Dir.RIGHT,
+};
+
 let sharedAudioCtx = null;
 function getAudioCtx() {
   if (!sharedAudioCtx) {
@@ -61,6 +70,8 @@ export class KeyClonerGame {
     this.finished = false;
     this.success = false;
     this.activeIndex = 0;
+    this.lastCode = null;
+    this._onKeyDown = this._onKeyDown.bind(this);
     this.bars = DIR_ORDER.map((dir, i) => ({
       dir,
       speed: randRange(1.6, 2.4),
@@ -72,11 +83,31 @@ export class KeyClonerGame {
       flashTimer: 0,
       missTimer: 0,
       missCooldown: 0,
+      pressFlash: 0,
     }));
   }
 
   get activeBar() {
     return this.bars[this.activeIndex];
+  }
+
+  // Bypasses js/input.js entirely: a dedicated window-level listener owned
+  // by this instance, so the Key Cloner can never be starved by frame-order
+  // issues or stale held/justPressed state in the shared InputManager.
+  attach() {
+    window.addEventListener('keydown', this._onKeyDown);
+  }
+
+  detach() {
+    window.removeEventListener('keydown', this._onKeyDown);
+  }
+
+  _onKeyDown(e) {
+    const dir = CODE_TO_DIR[e.code];
+    if (!dir) return;
+    e.preventDefault();
+    this.lastCode = e.code;
+    this.handleDirPress(dir);
   }
 
   update(dt) {
@@ -90,6 +121,7 @@ export class KeyClonerGame {
       if (bar.flashTimer > 0) bar.flashTimer -= dt;
       if (bar.missTimer > 0) bar.missTimer -= dt;
       if (bar.missCooldown > 0) bar.missCooldown -= dt;
+      if (bar.pressFlash > 0) bar.pressFlash -= dt;
     }
 
     if (this.timeRemaining <= 0) {
@@ -102,6 +134,10 @@ export class KeyClonerGame {
     if (this.finished) return;
     const bar = this.activeBar;
     if (!bar || bar.dir !== dir) return;
+
+    // Fires on every expected-key press, hit or miss, so the player always
+    // sees that their input was registered -- independent of whether it landed.
+    bar.pressFlash = 0.12;
 
     const dMin = bar.zoneCenter - KEY_CLONER_ZONE_WIDTH / 2;
     const dMax = bar.zoneCenter + KEY_CLONER_ZONE_WIDTH / 2;
@@ -188,6 +224,18 @@ export class KeyClonerGame {
       ctx.lineWidth = isActive ? 2 : 1;
       ctx.strokeRect(barX, y, barW, barH);
 
+      // Press-registered flash: fires for any expected-key press (hit or
+      // miss) so input feels acknowledged even before the hit/miss color
+      // lands, independent of the per-row position.
+      if (bar.pressFlash > 0) {
+        const t = bar.pressFlash / 0.12;
+        ctx.fillStyle = `rgba(255,255,255,${0.35 * t})`;
+        ctx.fillRect(barX, y, barW, barH);
+        ctx.strokeStyle = `rgba(255,255,255,${0.9 * t})`;
+        ctx.lineWidth = 2;
+        ctx.strokeRect(barX - 2, y - 2, barW + 4, barH + 4);
+      }
+
       const zoneX = barX + (bar.zoneCenter - KEY_CLONER_ZONE_WIDTH / 2) * barW;
       const zoneW = KEY_CLONER_ZONE_WIDTH * barW;
 
@@ -223,6 +271,11 @@ export class KeyClonerGame {
         startY + this.bars.length * rowH + 10
       );
     }
+
+    ctx.font = '6px "Press Start 2P", monospace';
+    ctx.fillStyle = 'rgba(154,217,255,0.65)';
+    ctx.textAlign = 'center';
+    ctx.fillText(`INPUT: ${this.lastCode || '--'}`, CANVAS_WIDTH / 2, py + panelH - 42);
 
     const timeFrac = clamp(this.timeRemaining / KEY_CLONER_TIME_LIMIT, 0, 1);
     const ty = py + panelH - 34;

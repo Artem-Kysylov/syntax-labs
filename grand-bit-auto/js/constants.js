@@ -38,8 +38,13 @@ export const BEACH_ZONE_WIDTH = OCEAN_DRIVE_WIDTH + BOARDWALK_WIDTH + BEACH_SAND
 export const WORLD_WIDTH = CITY_WIDTH + BEACH_ZONE_WIDTH;
 export const WORLD_HEIGHT = CITY_HEIGHT;
 
-// Vehicles may drive Ocean Drive but not onto the sand/into the water.
-export const VEHICLE_MAX_X = CITY_WIDTH + OCEAN_DRIVE_WIDTH;
+// X coordinate of the shoreline -- the hard collision boundary where the
+// golden sand ends and the ocean begins. Nothing (on foot or on wheels) may
+// cross past this line.
+export const WATER_EDGE_X = CITY_WIDTH + OCEAN_DRIVE_WIDTH / 2 + BOARDWALK_WIDTH + BEACH_SAND_WIDTH;
+
+// Vehicles may drive Ocean Drive and across the sand, but stop at the water's edge.
+export const VEHICLE_MAX_X = WATER_EDGE_X;
 
 // ---------------------------------------------------------------------
 // Palette -- neon evening Vice-City vibe, dry asphalt, no rain

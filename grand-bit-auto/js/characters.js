@@ -1,6 +1,6 @@
 // Grand Bit Auto VI :: on-foot characters, player control, and companion AI
 
-import { CHARACTERS, WALK_SPEED, SPRINT_SPEED, WORLD_WIDTH, WORLD_HEIGHT, COMPANION_FOLLOW_DIST } from './constants.js';
+import { CHARACTERS, WALK_SPEED, SPRINT_SPEED, WORLD_WIDTH, WORLD_HEIGHT, WATER_EDGE_X, COMPANION_FOLLOW_DIST } from './constants.js';
 import { clamp, dist, resolveCircleVsRects } from './utils.js';
 
 export const CHAR_RADIUS = 9;
@@ -68,7 +68,7 @@ export class Character {
       this.x += nx * speed * dt;
       this.y += ny * speed * dt;
     }
-    this.x = clamp(this.x, CHAR_RADIUS, WORLD_WIDTH - CHAR_RADIUS);
+    this.x = clamp(this.x, CHAR_RADIUS, WATER_EDGE_X - CHAR_RADIUS);
     this.y = clamp(this.y, CHAR_RADIUS, WORLD_HEIGHT - CHAR_RADIUS);
     resolveCircleVsRects(this, CHAR_RADIUS, buildingRects);
     this.animTimer += dt * (this.sprinting ? 10 : 6);
@@ -84,8 +84,8 @@ export class Character {
       // stuck off-screen behind geometry, close the gap much faster.
       // If it falls absurdly far behind (hard-stuck), just snap to target.
       if (d > COMPANION_TELEPORT_DIST) {
-        this.x = target.x;
-        this.y = target.y;
+        this.x = clamp(target.x, CHAR_RADIUS, WATER_EDGE_X - CHAR_RADIUS);
+        this.y = clamp(target.y, CHAR_RADIUS, WORLD_HEIGHT - CHAR_RADIUS);
         this.moving = false;
         resolveCircleVsRects(this, CHAR_RADIUS, buildingRects);
         this.animTimer += dt * 2;
@@ -108,6 +108,8 @@ export class Character {
       this.x += nx * step;
       this.y += ny * step;
     }
+    this.x = clamp(this.x, CHAR_RADIUS, WATER_EDGE_X - CHAR_RADIUS);
+    this.y = clamp(this.y, CHAR_RADIUS, WORLD_HEIGHT - CHAR_RADIUS);
     resolveCircleVsRects(this, CHAR_RADIUS, buildingRects);
     this.animTimer += dt * (this.moving ? 7 : 2);
   }
