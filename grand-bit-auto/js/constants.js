@@ -1,8 +1,8 @@
 // Grand Bit Auto VI :: Phase 1
 // Shared tuning constants, scene keys, world/grid sizing, and data tables.
 
-export const CANVAS_WIDTH = 960;
-export const CANVAS_HEIGHT = 600;
+export const CANVAS_WIDTH = 1200;
+export const CANVAS_HEIGHT = 750;
 
 export const SceneState = Object.freeze({
   BOOT: 'BOOT',
@@ -32,11 +32,18 @@ export const CITY_HEIGHT = GRID_ROWS * BLOCK_SIZE;
 export const OCEAN_DRIVE_WIDTH = 72;
 export const BOARDWALK_WIDTH = 40;
 export const BEACH_SAND_WIDTH = 170;
-export const OCEAN_WIDTH = 170;
+// Wide open navigable bay -- roughly 6-7 city-block-columns of water so boats
+// have real open water to run in, not a thin coastal strip.
+export const OCEAN_WIDTH = 1300;
 export const BEACH_ZONE_WIDTH = OCEAN_DRIVE_WIDTH + BOARDWALK_WIDTH + BEACH_SAND_WIDTH + OCEAN_WIDTH;
 
 export const WORLD_WIDTH = CITY_WIDTH + BEACH_ZONE_WIDTH;
-export const WORLD_HEIGHT = CITY_HEIGHT;
+
+// The bay also wraps a little around the south-eastern corner of the city
+// grid: extra open water south of the last row of blocks, so the coastline
+// reads as a bay curling around the corner rather than a hard straight edge.
+export const SOUTH_BAY_HEIGHT = 300;
+export const WORLD_HEIGHT = CITY_HEIGHT + SOUTH_BAY_HEIGHT;
 
 // X coordinate of the shoreline -- the hard collision boundary where the
 // golden sand ends and the ocean begins. Nothing (on foot or on wheels) may
@@ -45,6 +52,39 @@ export const WATER_EDGE_X = CITY_WIDTH + OCEAN_DRIVE_WIDTH / 2 + BOARDWALK_WIDTH
 
 // Vehicles may drive Ocean Drive and across the sand, but stop at the water's edge.
 export const VEHICLE_MAX_X = WATER_EDGE_X;
+
+// x-offsets of each coastline band, measured from the city's eastern edge --
+// shared by map.js (rendering) and characters.js (pedestrian zone bounds).
+export const OCEAN_DRIVE_X = CITY_WIDTH;
+export const BOARDWALK_X = OCEAN_DRIVE_X + OCEAN_DRIVE_WIDTH / 2;
+export const SAND_X = BOARDWALK_X + BOARDWALK_WIDTH;
+
+// ---------------------------------------------------------------------
+// Viceport Docks -- a district carved out of the southern stretch of the
+// coastline, south of the sandy Ocean Beach, where sand gives way to
+// concrete quay, piers, and moored boats.
+// ---------------------------------------------------------------------
+export const DOCKS_ZONE_HEIGHT = 620;
+export const DOCKS_Y_START = CITY_HEIGHT - DOCKS_ZONE_HEIGHT;
+
+export const DOCK_BUILDINGS = [
+  { id: 'viceportCargo', name: 'Viceport Cargo', icon: 'crate', color: '#ffae00', x: 2326, y: 1320, w: 150, h: 120 },
+  { id: 'marinaPier', name: 'Marina Pier', icon: 'anchor', color: '#00eaff', x: 2341, y: 1535, w: 120, h: 90 },
+  { id: 'baitFuel', name: 'Bait & Fuel', icon: 'fuel', color: '#2bff8f', x: 2361, y: 1747, w: 80, h: 65 },
+];
+
+// Wooden/concrete piers poking out past the shoreline into the bay --
+// walkable for people, a hard obstacle for boats, invisible to land cars
+// (who never reach the water's edge where they start). Each pier's west
+// edge overlaps ~20px into the quay so it reads as a seamless continuation
+// of the land, not a separate walkable island with a seam at the shore.
+const PIER_LAND_OVERLAP = 30;
+const PIER_LENGTH = 190;
+export const PIERS = [
+  { x: WATER_EDGE_X - PIER_LAND_OVERLAP, y: 1442, w: PIER_LENGTH, h: 36 },
+  { x: WATER_EDGE_X - PIER_LAND_OVERLAP, y: 1632, w: PIER_LENGTH, h: 36 },
+  { x: WATER_EDGE_X - PIER_LAND_OVERLAP, y: 1842, w: PIER_LENGTH, h: 36 },
+];
 
 // ---------------------------------------------------------------------
 // Palette -- neon evening Vice-City vibe, dry asphalt, no rain
@@ -82,6 +122,16 @@ export const PALETTE = {
   towelColors: ['#ff6b6b', '#6bd4ff', '#ffe36b', '#b388ff'],
   lifeguardWhite: '#f0ede0',
   lifeguardRed: '#ff3b3b',
+
+  quay: '#6b7078',
+  quayDark: '#565a61',
+  quayLine: '#4a4d53',
+  pier: '#8a6a4e',
+  pierDark: '#6b4f38',
+  pierPost: '#3d2e22',
+  containerColors: ['#ff6b35', '#2bb3c0', '#ffcc00', '#ff2bd6', '#4caf50'],
+  buoyRed: '#ff3b3b',
+  buoyWhite: '#f0ede0',
 };
 
 export const LANDMARKS = [
@@ -147,7 +197,93 @@ export const VEHICLE_SPAWNS = [
   { type: 'supercar', x: 1600, y: 338, angle: Math.PI },
 ];
 
+// ---------------------------------------------------------------------
+// Boats -- moored at the Viceport Docks piers. Lower turnRate than any car
+// gives them a visibly wider turning circle; lower grip means velocity
+// changes settle in more slowly, reading as smooth, drifty water momentum.
+// ---------------------------------------------------------------------
+export const BOAT_TYPES = [
+  { id: 'speedboat', name: 'Speedboat', locked: false, color: '#ff2b6b', trim: '#ffffff', length: 34, width: 14, maxSpeed: 260, accel: 140, turnRate: 1.3, grip: 0.55 },
+  { id: 'cabinCruiser', name: 'Cabin Cruiser', locked: false, color: '#f4ede0', trim: '#2b4a6b', length: 40, width: 18, maxSpeed: 190, accel: 95, turnRate: 1.0, grip: 0.5 },
+  { id: 'harborUtility', name: 'Harbor Utility Boat', locked: false, color: '#3a5f3a', trim: '#ffcc00', length: 32, width: 17, maxSpeed: 150, accel: 85, turnRate: 1.1, grip: 0.6 },
+];
+
+export const BOAT_SPAWNS = [
+  { type: 'speedboat', x: 2560, y: 1494, angle: 0 },
+  { type: 'cabinCruiser', x: 2560, y: 1684, angle: 0 },
+  { type: 'harborUtility', x: 2560, y: 1894, angle: 0 },
+];
+
 export const KEY_CLONER_TIME_LIMIT = 9;
 export const KEY_CLONER_ZONE_WIDTH = 0.18;
 export const KEY_CLONER_SOLVE_BONUS = 0.6;
 export const KEY_CLONER_MISS_PENALTY = 0.35;
+
+// ---------------------------------------------------------------------
+// Civilian road traffic -- AI cars that patrol the 7x6 street grid in
+// right-hand lanes, braking for obstacles and recycling off-screen.
+// ---------------------------------------------------------------------
+export const TRAFFIC_COUNT = 15;
+export const TRAFFIC_VEHICLE_TYPE_IDS = ['sedan', 'pickupTruck', 'van', 'convertible', 'sportsCar'];
+export const TRAFFIC_CRUISE_MIN = 0.4;
+export const TRAFFIC_CRUISE_MAX = 0.6;
+export const TRAFFIC_HIJACK_MAX_SPEED = 55;
+export const TRAFFIC_RECYCLE_DIST = 1100;
+// Forward obstacle cone: how far ahead a car looks (base distance, before
+// the speed-scaled extension), and how much the lateral tolerance widens
+// per px of look-ahead distance -- a true cone, not a fixed-width lane.
+export const TRAFFIC_BRAKE_LOOKAHEAD = 100;
+export const TRAFFIC_BRAKE_CONE_SPREAD = 0.22;
+export const TRAFFIC_TURN_SLOWDOWN_DIST = 70;
+// Intersection right-of-way: a car within HOLD_DIST of its next node checks
+// whether a perpendicular car already sits within RADIUS of that same node,
+// and if so holds at the (approximate) crosswalk line until it clears.
+export const TRAFFIC_INTERSECTION_HOLD_DIST = 46;
+export const TRAFFIC_INTERSECTION_RADIUS = 40;
+// Deadlock recovery: a car sitting below STUCK_SPEED for longer than
+// STUCK_TIME creeps forward at CREEP_FACTOR of its cruise speed regardless
+// of yields/braking, so queued or mutually-yielding traffic never freezes.
+export const TRAFFIC_STUCK_SPEED = 6;
+export const TRAFFIC_STUCK_TIME = 2.5;
+export const TRAFFIC_STUCK_CREEP_FACTOR = 0.2;
+export const HONK_RADIUS = 260;
+
+// ---------------------------------------------------------------------
+// Pedestrians -- wandering civilians, zone-appropriate outfits, panic/flee
+// AI when startled by traffic, bumps, or the horn.
+// ---------------------------------------------------------------------
+export const PED_COUNT = 30;
+export const PED_RADIUS = 8;
+export const PED_WALK_SPEED = 62;
+export const PED_SPRINT_SPEED = 180;
+export const PED_PANIC_DURATION = 2.2;
+export const PED_BUMP_SPEED = 20;
+export const PED_SCARE_SPEED = 130;
+export const PED_SCARE_RADIUS = 80;
+// Chance, each time a calm city pedestrian arrives at a sidewalk corner, that
+// it crosses to the matching corner of an orthogonal neighbor instead of
+// continuing its own block's ring -- always a straight crosswalk crossing,
+// never a diagonal cut through the intersection.
+export const PED_CROSSING_CHANCE = 0.25;
+
+export const PED_OUTFITS = {
+  city: [
+    { skin: '#e3a373', hair: '#2b2118', shirt: '#5b8bd6', pants: '#2b2b36' },
+    { skin: '#c98a5b', hair: '#161013', shirt: '#e0574f', pants: '#333340' },
+    { skin: '#f0c9a0', hair: '#8a5a2b', shirt: '#2bb37a', pants: '#3a2f4a' },
+    { skin: '#8a5a3c', hair: '#161013', shirt: '#f2c94c', pants: '#20202b' },
+    { skin: '#e8b48c', hair: '#5a3a22', shirt: '#b14bff', pants: '#1a1a22' },
+    { skin: '#d9a066', hair: '#2b2118', shirt: '#ff8fd1', pants: '#2a2a38' },
+  ],
+  beach: [
+    { skin: '#e3a373', hair: '#2b2118', shirt: '#ff4fb0', pants: '#ffcc00' },
+    { skin: '#f0c9a0', hair: '#ffd84d', shirt: '#00eaff', pants: '#ff5fae' },
+    { skin: '#c98a5b', hair: '#161013', shirt: '#2bff8f', pants: '#2b6bff' },
+    { skin: '#e8b48c', hair: '#8a5a2b', shirt: '#ffcc00', pants: '#ff2bd6' },
+  ],
+  dock: [
+    { skin: '#8a5a3c', hair: '#161013', shirt: '#ffae00', pants: '#2b2b33' },
+    { skin: '#c98a5b', hair: '#2b2118', shirt: '#f2c94c', pants: '#1f1a22' },
+    { skin: '#e3a373', hair: '#161013', shirt: '#ffae00', pants: '#333340' },
+  ],
+};

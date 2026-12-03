@@ -4,7 +4,7 @@ const GAME_KEYS = new Set([
   'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
   'KeyW', 'KeyA', 'KeyS', 'KeyD',
   'ShiftLeft', 'ShiftRight',
-  'KeyE', 'KeyQ', 'Enter', 'Space', 'Escape',
+  'KeyE', 'KeyQ', 'KeyH', 'Enter', 'Space', 'Escape',
 ]);
 
 export const Dir = Object.freeze({ UP: 'UP', DOWN: 'DOWN', LEFT: 'LEFT', RIGHT: 'RIGHT' });

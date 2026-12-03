@@ -6,7 +6,7 @@ import {
   KEY_CLONER_SOLVE_BONUS, KEY_CLONER_MISS_PENALTY,
 } from './constants.js';
 import { Dir } from './input.js';
-import { clamp, randRange } from './utils.js';
+import { clamp, randRange, playTone } from './utils.js';
 
 // Fixed sequence, shown as "1. [W]  2. [A]  3. [S]  4. [D]"
 const DIR_ORDER = [Dir.UP, Dir.LEFT, Dir.DOWN, Dir.RIGHT];
@@ -21,46 +21,12 @@ const CODE_TO_DIR = {
   KeyD: Dir.RIGHT, ArrowRight: Dir.RIGHT,
 };
 
-let sharedAudioCtx = null;
-function getAudioCtx() {
-  if (!sharedAudioCtx) {
-    const AC = window.AudioContext || window.webkitAudioContext;
-    if (AC) sharedAudioCtx = new AC();
-  }
-  if (sharedAudioCtx && sharedAudioCtx.state === 'suspended') {
-    sharedAudioCtx.resume();
-  }
-  return sharedAudioCtx;
-}
-
 function playBeep(freq, duration = 0.09) {
-  const ctx = getAudioCtx();
-  if (!ctx) return;
-  const osc = ctx.createOscillator();
-  const gain = ctx.createGain();
-  osc.type = 'square';
-  osc.frequency.setValueAtTime(freq, ctx.currentTime);
-  gain.gain.setValueAtTime(0.18, ctx.currentTime);
-  gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + duration);
-  osc.connect(gain);
-  gain.connect(ctx.destination);
-  osc.start();
-  osc.stop(ctx.currentTime + duration);
+  playTone(freq, duration, 'square', 0.18);
 }
 
 function playMissThud() {
-  const ctx = getAudioCtx();
-  if (!ctx) return;
-  const osc = ctx.createOscillator();
-  const gain = ctx.createGain();
-  osc.type = 'sawtooth';
-  osc.frequency.setValueAtTime(140, ctx.currentTime);
-  gain.gain.setValueAtTime(0.12, ctx.currentTime);
-  gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.12);
-  osc.connect(gain);
-  gain.connect(ctx.destination);
-  osc.start();
-  osc.stop(ctx.currentTime + 0.12);
+  playTone(140, 0.12, 'sawtooth', 0.12);
 }
 
 export class KeyClonerGame {

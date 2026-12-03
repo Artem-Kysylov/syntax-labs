@@ -4,7 +4,9 @@
 import {
   GRID_COLS, GRID_ROWS, BLOCK_SIZE, ROAD_WIDTH, SIDEWALK_WIDTH, BUILDING_SIZE,
   CITY_WIDTH, CITY_HEIGHT, WORLD_WIDTH, WORLD_HEIGHT,
-  OCEAN_DRIVE_WIDTH, BOARDWALK_WIDTH, BEACH_SAND_WIDTH, WATER_EDGE_X,
+  OCEAN_DRIVE_WIDTH, WATER_EDGE_X,
+  OCEAN_DRIVE_X, BOARDWALK_X, SAND_X,
+  DOCKS_Y_START, DOCK_BUILDINGS, PIERS,
   PALETTE, LANDMARKS, CANVAS_WIDTH,
 } from './constants.js';
 import { drawGlow } from './utils.js';
@@ -87,16 +89,32 @@ function drawIcon(ctx, icon, x, y, s, color) {
       ctx.fillRect(x + s * 0.18, y - s * 0.5, s * 0.06, s * 0.7);
       ctx.fillRect(x - s * 0.22, y - s * 0.4, s * 0.46, s * 0.08);
       break;
+    case 'crate':
+      ctx.strokeRect(x - s * 0.4, y - s * 0.4, s * 0.8, s * 0.8);
+      ctx.beginPath();
+      ctx.moveTo(x - s * 0.4, y - s * 0.4);
+      ctx.lineTo(x + s * 0.4, y + s * 0.4);
+      ctx.moveTo(x + s * 0.4, y - s * 0.4);
+      ctx.lineTo(x - s * 0.4, y + s * 0.4);
+      ctx.stroke();
+      break;
+    case 'anchor':
+      ctx.beginPath();
+      ctx.arc(x, y - s * 0.32, s * 0.15, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillRect(x - s * 0.06, y - s * 0.18, s * 0.12, s * 0.58);
+      ctx.beginPath();
+      ctx.arc(x, y + s * 0.28, s * 0.26, 0, Math.PI, true);
+      ctx.moveTo(x - s * 0.32, y - s * 0.02);
+      ctx.lineTo(x + s * 0.32, y - s * 0.02);
+      ctx.stroke();
+      break;
     default:
       break;
   }
   ctx.restore();
 }
 
-// x-offsets of each coastline band, measured from the city's eastern edge
-const OCEAN_DRIVE_X = CITY_WIDTH;
-const BOARDWALK_X = OCEAN_DRIVE_X + OCEAN_DRIVE_WIDTH / 2;
-const SAND_X = BOARDWALK_X + BOARDWALK_WIDTH;
 const OCEAN_X = WATER_EDGE_X;
 
 export class CityMap {
@@ -140,12 +158,42 @@ export class CityMap {
     for (let i = 0; i <= GRID_ROWS; i++) this.rowLines.push(i * BLOCK_SIZE);
 
     this.beachProps = this.buildBeachProps();
+
+    // Viceport Docks: buildings get a `.landmark` wrapper so the existing
+    // neon-sign renderer (which draws LANDMARKS on city buildings) works on
+    // them unmodified. Piers are walkable-for-people/solid-for-boats rects.
+    this.dockBuildings = DOCK_BUILDINGS.map((d) => ({
+      x: d.x, y: d.y, w: d.w, h: d.h,
+      color: PALETTE.buildingBase[0],
+      seed: hash2(d.x * 0.01, d.y * 0.01),
+      id: d.id,
+      landmark: { name: d.name, icon: d.icon, color: d.color },
+    }));
+    this.piers = PIERS;
+    this.buoys = this.buildBuoys();
+  }
+
+  buildBuoys() {
+    const buoys = [];
+    const count = 8;
+    const minX = WATER_EDGE_X + 450;
+    const maxX = WORLD_WIDTH - 250;
+    for (let i = 0; i < count; i++) {
+      const seed = hash2(i * 11 + 3, i * 5 + 9);
+      const seed2 = hash2(i * 7 + 17, i * 13 + 2);
+      buoys.push({
+        x: minX + seed * (maxX - minX),
+        y: 80 + seed2 * (WORLD_HEIGHT - 160),
+        phase: seed * Math.PI * 2,
+      });
+    }
+    return buoys;
   }
 
   buildBeachProps() {
     const props = [];
     const spacing = 150;
-    const count = Math.floor(CITY_HEIGHT / spacing);
+    const count = Math.floor(DOCKS_Y_START / spacing);
     const lifeguardSlot = Math.floor(count / 2);
     for (let i = 0; i < count; i++) {
       const y = spacing * i + spacing / 2;
@@ -167,7 +215,11 @@ export class CityMap {
   }
 
   getBuildingRects() {
-    return this.buildings;
+    return this.buildings.concat(this.dockBuildings);
+  }
+
+  getPierRects() {
+    return this.piers;
   }
 
   getLandmarkAt(col, row) {
@@ -179,12 +231,16 @@ export class CityMap {
     ctx.fillStyle = PALETTE.sidewalk;
     ctx.fillRect(0, 0, CITY_WIDTH, CITY_HEIGHT);
 
-    // Coastline bands, west to east
+    // Coastline bands, west to east -- the southern stretch (Viceport Docks)
+    // swaps the boardwalk/sand finish for concrete quay.
     ctx.fillStyle = PALETTE.boardwalk;
-    ctx.fillRect(BOARDWALK_X, 0, SAND_X - BOARDWALK_X, CITY_HEIGHT);
+    ctx.fillRect(BOARDWALK_X, 0, SAND_X - BOARDWALK_X, DOCKS_Y_START);
     ctx.fillStyle = PALETTE.sand;
-    ctx.fillRect(SAND_X, 0, OCEAN_X - SAND_X, CITY_HEIGHT);
+    ctx.fillRect(SAND_X, 0, OCEAN_X - SAND_X, DOCKS_Y_START);
+    ctx.fillStyle = PALETTE.quay;
+    ctx.fillRect(BOARDWALK_X, DOCKS_Y_START, OCEAN_X - BOARDWALK_X, CITY_HEIGHT - DOCKS_Y_START);
     this.drawOcean(ctx, time);
+    for (const pier of this.piers) this.drawPier(ctx, pier);
 
     ctx.fillStyle = PALETTE.asphalt;
     for (const line of this.rowLines) {
@@ -234,6 +290,7 @@ export class CityMap {
     for (const p of this.palms) this.drawPalm(ctx, p.x, p.y, p.seed);
 
     for (const b of this.buildings) this.drawBuilding(ctx, b, time);
+    for (const b of this.dockBuildings) this.drawDockBuilding(ctx, b, time);
 
     for (const light of this.lights) {
       this.drawLamp(ctx, light.x, light.y);
@@ -242,8 +299,10 @@ export class CityMap {
     for (const b of this.buildings) {
       if (b.landmark) this.drawNeonSign(ctx, b, time);
     }
+    for (const b of this.dockBuildings) this.drawNeonSign(ctx, b, time);
 
     this.drawBeachTexture(ctx);
+    this.drawQuayTexture(ctx);
     for (const prop of this.beachProps) this.drawBeachProp(ctx, prop, time);
   }
 
@@ -387,6 +446,97 @@ export class CityMap {
     drawPixelText(ctx, lm.name.toUpperCase(), cx + 10, signY - h / 2 - 2, 7, lm.color);
   }
 
+  drawDockBuilding(ctx, b, time) {
+    ctx.fillStyle = PALETTE.quayDark;
+    ctx.fillRect(b.x - 6, b.y - 6, b.w + 12, b.h + 12);
+
+    ctx.fillStyle = b.color;
+    ctx.globalAlpha = 0.22;
+    ctx.fillRect(b.x, b.y, b.w, b.h);
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = '#2a2a33';
+    ctx.fillRect(b.x, b.y, b.w, b.h);
+
+    ctx.fillStyle = b.landmark.color;
+    ctx.fillRect(b.x, b.y, b.w, 8);
+
+    const cols = Math.max(2, Math.round(b.w / 28));
+    const rows = Math.max(1, Math.round(b.h / 34));
+    const padX = 10;
+    const padY = 16;
+    const cellW = (b.w - padX * 2) / cols;
+    const cellH = (b.h - padY * 2) / Math.max(rows, 1);
+    for (let i = 0; i < cols; i++) {
+      for (let j = 0; j < rows; j++) {
+        const seed = hash2(b.x * 0.3 + i * 31, b.y * 0.3 + j * 17);
+        ctx.fillStyle = seed > 0.5 ? PALETTE.windowLit : PALETTE.windowDark;
+        ctx.fillRect(
+          b.x + padX + i * cellW + 2,
+          b.y + padY + j * cellH + 2,
+          cellW - 4,
+          cellH - 4
+        );
+      }
+    }
+
+    this.drawDockProps(ctx, b);
+  }
+
+  drawDockProps(ctx, b) {
+    switch (b.id) {
+      case 'viceportCargo': {
+        // A scatter of colorful shipping containers and crates out front.
+        const colors = PALETTE.containerColors;
+        let seedBase = 0;
+        for (let i = 0; i < 4; i++) {
+          const seed = hash2(b.x + i * 23, b.y + i * 41);
+          seedBase += seed;
+          const cw = 26;
+          const ch = 16;
+          const cx = b.x + 8 + i * (cw + 4);
+          const cy = b.y + b.h + 6 + (i % 2) * (ch + 4);
+          ctx.fillStyle = colors[Math.floor(seed * colors.length) % colors.length];
+          ctx.fillRect(cx, cy, cw, ch);
+          ctx.strokeStyle = 'rgba(0,0,0,0.35)';
+          ctx.lineWidth = 1;
+          ctx.strokeRect(cx, cy, cw, ch);
+          ctx.beginPath();
+          ctx.moveTo(cx + cw / 2, cy);
+          ctx.lineTo(cx + cw / 2, cy + ch);
+          ctx.stroke();
+        }
+        break;
+      }
+      case 'marinaPier': {
+        // A small coil of rope and a life-ring by the harbor office door.
+        ctx.strokeStyle = PALETTE.buoyWhite;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(b.x + b.w + 14, b.y + b.h - 10, 8, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.strokeStyle = PALETTE.buoyRed;
+        ctx.beginPath();
+        ctx.arc(b.x + b.w + 14, b.y + b.h - 10, 8, 0.3, 1.3);
+        ctx.stroke();
+        break;
+      }
+      case 'baitFuel': {
+        // A couple of fuel barrels beside the shack.
+        ctx.fillStyle = '#b14bff';
+        ctx.fillRect(b.x - 16, b.y + b.h - 18, 10, 18);
+        ctx.fillStyle = '#ffcc00';
+        ctx.fillRect(b.x - 16, b.y + b.h - 18, 10, 4);
+        ctx.fillStyle = '#2bff8f';
+        ctx.fillRect(b.x - 4, b.y + b.h - 14, 10, 14);
+        ctx.fillStyle = '#ffcc00';
+        ctx.fillRect(b.x - 4, b.y + b.h - 14, 10, 3);
+        break;
+      }
+      default:
+        break;
+    }
+  }
+
   drawOcean(ctx, time) {
     const x = OCEAN_X;
     const w = WORLD_WIDTH - OCEAN_X;
@@ -395,16 +545,20 @@ export class CityMap {
     grad.addColorStop(0.35, PALETTE.oceanMid);
     grad.addColorStop(1, PALETTE.ocean);
     ctx.fillStyle = grad;
-    ctx.fillRect(x, 0, w, CITY_HEIGHT);
+    ctx.fillRect(x, 0, w, WORLD_HEIGHT);
+
+    // The bay wraps a little around the south-eastern corner: open water
+    // bulges west, beneath the coastline strip, past the last row of blocks.
+    ctx.fillRect(CITY_WIDTH, CITY_HEIGHT, x - CITY_WIDTH, WORLD_HEIGHT - CITY_HEIGHT);
 
     // Animated turquoise wave crests, rolling north-south along the shore
     ctx.save();
     ctx.globalAlpha = 0.5;
-    const waveRows = Math.ceil(CITY_HEIGHT / 46) + 1;
+    ctx.strokeStyle = PALETTE.oceanFoam;
+    ctx.lineWidth = 2;
+    const waveRows = Math.ceil(WORLD_HEIGHT / 46) + 1;
     for (let i = 0; i < waveRows; i++) {
       const baseY = i * 46 + ((time * 26) % 46);
-      ctx.strokeStyle = PALETTE.oceanFoam;
-      ctx.lineWidth = 2;
       ctx.beginPath();
       for (let sx = x; sx <= x + w; sx += 8) {
         const t = (sx - x) / 26 + time * 1.6 + i;
@@ -413,14 +567,84 @@ export class CityMap {
       }
       ctx.stroke();
     }
+    // A few short crests in the wrapped bay corner too.
+    const wrapRows = Math.ceil((WORLD_HEIGHT - CITY_HEIGHT) / 46) + 1;
+    for (let i = 0; i < wrapRows; i++) {
+      const baseY = CITY_HEIGHT + i * 46 + ((time * 26) % 46);
+      ctx.beginPath();
+      for (let sx = CITY_WIDTH; sx <= x; sx += 8) {
+        const t = (sx - CITY_WIDTH) / 26 + time * 1.6 + i;
+        const sy = baseY + Math.sin(t) * 3;
+        if (sx === CITY_WIDTH) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+      }
+      ctx.stroke();
+    }
     ctx.restore();
+
+    for (const buoy of this.buoys) this.drawBuoy(ctx, buoy, time);
+  }
+
+  drawBuoy(ctx, buoy, time) {
+    const bob = Math.sin(time * 1.8 + buoy.phase) * 2.5;
+    ctx.save();
+    ctx.translate(buoy.x, buoy.y + bob);
+
+    ctx.fillStyle = 'rgba(0,0,0,0.25)';
+    ctx.beginPath();
+    ctx.ellipse(1, 4, 6, 2.4, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = PALETTE.buoyWhite;
+    ctx.fillRect(-3, -8, 6, 12);
+    ctx.fillStyle = PALETTE.buoyRed;
+    ctx.fillRect(-3, -8, 6, 4);
+    ctx.fillRect(-3, 0, 6, 4);
+
+    drawGlow(ctx, 0, -9, 16, 'rgba(255, 90, 90, 0.4)');
+    ctx.restore();
+  }
+
+  drawPier(ctx, pier) {
+    ctx.fillStyle = 'rgba(0,0,0,0.25)';
+    ctx.fillRect(pier.x + 2, pier.y + pier.h - 4, pier.w, 6);
+
+    ctx.fillStyle = PALETTE.pier;
+    ctx.fillRect(pier.x, pier.y, pier.w, pier.h);
+    ctx.fillStyle = PALETTE.pierDark;
+    for (let px = pier.x; px < pier.x + pier.w; px += 16) {
+      ctx.fillRect(px, pier.y, 2, pier.h);
+    }
+    ctx.strokeStyle = 'rgba(0,0,0,0.3)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(pier.x, pier.y, pier.w, pier.h);
+
+    // Mooring posts along both edges
+    ctx.fillStyle = PALETTE.pierPost;
+    for (let px = pier.x + 14; px < pier.x + pier.w; px += 40) {
+      ctx.fillRect(px, pier.y - 4, 5, 5);
+      ctx.fillRect(px, pier.y + pier.h - 1, 5, 5);
+    }
+  }
+
+  drawQuayTexture(ctx) {
+    if (CITY_HEIGHT <= DOCKS_Y_START) return;
+    ctx.strokeStyle = PALETTE.quayLine;
+    ctx.lineWidth = 1;
+    for (let y = DOCKS_Y_START; y < CITY_HEIGHT; y += 26) {
+      ctx.beginPath();
+      ctx.moveTo(BOARDWALK_X, y);
+      ctx.lineTo(OCEAN_X, y);
+      ctx.stroke();
+    }
+    ctx.fillStyle = PALETTE.quayDark;
+    ctx.fillRect(OCEAN_X - 6, DOCKS_Y_START, 6, CITY_HEIGHT - DOCKS_Y_START);
   }
 
   drawBeachTexture(ctx) {
     // Sparse stipple for a dry, grainy 8-bit sand texture
     ctx.fillStyle = PALETTE.sandSpeckle;
     const cols = Math.floor((OCEAN_X - SAND_X) / 14);
-    const rows = Math.floor(CITY_HEIGHT / 14);
+    const rows = Math.floor(DOCKS_Y_START / 14);
     for (let i = 0; i < cols; i++) {
       for (let j = 0; j < rows; j++) {
         const seed = hash2(i * 5 + 2, j * 9 + 4);
@@ -432,7 +656,7 @@ export class CityMap {
 
     // Shoreline wash where sand meets water
     ctx.fillStyle = PALETTE.sandDark;
-    ctx.fillRect(OCEAN_X - 6, 0, 6, CITY_HEIGHT);
+    ctx.fillRect(OCEAN_X - 6, 0, 6, DOCKS_Y_START);
   }
 
   drawBeachProp(ctx, prop, time) {
@@ -534,7 +758,7 @@ export class CityMap {
     ctx.restore();
   }
 
-  drawMinimap(ctx, player, vehicles) {
+  drawMinimap(ctx, player, vehicles, boats = []) {
     const maxW = 170;
     const maxH = 126;
     const scale = Math.min(maxW / WORLD_WIDTH, maxH / WORLD_HEIGHT);
@@ -550,26 +774,45 @@ export class CityMap {
     ctx.lineWidth = 2;
     ctx.strokeRect(ox - 4, oy - 4, size.w + 8, size.h + 8);
 
+    // Base layer: the whole map is water (including the bay wrap south of
+    // the city), then the city block and coastal land band paint over it.
+    ctx.fillStyle = PALETTE.oceanMid;
+    ctx.fillRect(ox, oy, size.w, size.h);
+
     ctx.fillStyle = 'rgba(59,58,70,0.9)';
-    ctx.fillRect(ox, oy, CITY_WIDTH * scale, size.h);
+    ctx.fillRect(ox, oy, CITY_WIDTH * scale, CITY_HEIGHT * scale);
 
     ctx.fillStyle = PALETTE.sand;
-    ctx.fillRect(ox + CITY_WIDTH * scale, oy, (OCEAN_X - CITY_WIDTH) * scale, size.h);
-    ctx.fillStyle = PALETTE.oceanMid;
-    ctx.fillRect(ox + OCEAN_X * scale, oy, (WORLD_WIDTH - OCEAN_X) * scale, size.h);
+    ctx.fillRect(ox + CITY_WIDTH * scale, oy, (OCEAN_X - CITY_WIDTH) * scale, CITY_HEIGHT * scale);
+
+    ctx.fillStyle = PALETTE.quay;
+    ctx.fillRect(
+      ox + CITY_WIDTH * scale, oy + DOCKS_Y_START * scale,
+      (OCEAN_X - CITY_WIDTH) * scale, (CITY_HEIGHT - DOCKS_Y_START) * scale
+    );
 
     ctx.strokeStyle = 'rgba(74,74,85,0.9)';
     ctx.lineWidth = 1;
     for (const line of this.colLines) {
       ctx.beginPath();
       ctx.moveTo(ox + line * scale, oy);
-      ctx.lineTo(ox + line * scale, oy + size.h);
+      ctx.lineTo(ox + line * scale, oy + CITY_HEIGHT * scale);
       ctx.stroke();
     }
     for (const line of this.rowLines) {
       ctx.beginPath();
       ctx.moveTo(ox, oy + line * scale);
       ctx.lineTo(ox + CITY_WIDTH * scale, oy + line * scale);
+      ctx.stroke();
+    }
+
+    ctx.strokeStyle = PALETTE.pier;
+    ctx.lineWidth = 2;
+    for (const pier of this.piers) {
+      const py = oy + (pier.y + pier.h / 2) * scale;
+      ctx.beginPath();
+      ctx.moveTo(ox + pier.x * scale, py);
+      ctx.lineTo(ox + (pier.x + pier.w) * scale, py);
       ctx.stroke();
     }
 
@@ -580,11 +823,22 @@ export class CityMap {
       ctx.arc(ox + (b.x + b.w / 2) * scale, oy + (b.y + b.h / 2) * scale, 3, 0, Math.PI * 2);
       ctx.fill();
     }
+    for (const b of this.dockBuildings) {
+      ctx.fillStyle = b.landmark.color;
+      ctx.beginPath();
+      ctx.arc(ox + (b.x + b.w / 2) * scale, oy + (b.y + b.h / 2) * scale, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
 
     for (const v of vehicles) {
       if (v.driver) continue;
       ctx.fillStyle = 'rgba(255,255,255,0.35)';
       ctx.fillRect(ox + v.x * scale - 1, oy + v.y * scale - 1, 2, 2);
+    }
+    for (const b of boats) {
+      if (b.driver) continue;
+      ctx.fillStyle = 'rgba(234,252,255,0.55)';
+      ctx.fillRect(ox + b.x * scale - 1, oy + b.y * scale - 1, 2, 2);
     }
 
     ctx.fillStyle = '#00eaff';

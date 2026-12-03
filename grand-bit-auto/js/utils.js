@@ -52,6 +52,33 @@ export function closestPointOnRect(px, py, rect) {
   return [cx, cy];
 }
 
+// Clamps a land-bound entity (on foot or a car) to the walkable world: inside
+// the city/coast up to the shoreline, OR inside one of the given pier rects,
+// which poke out past the shoreline into the water as walkable islands.
+//
+// A pier's west (land-facing) edge is never a wall -- it overlaps the quay,
+// so the land and the pier form one continuous walkable strip at that row.
+// Only the far (water-facing) end and the long north/south edges are hard
+// boundaries, since those actually border open water.
+export function clampToShore(x, y, radius, cityHeight, waterEdgeX, pierRects) {
+  for (const pier of pierRects) {
+    const ex = pier.x - radius;
+    const ey = pier.y - radius;
+    const ew = pier.w + radius * 2;
+    const eh = pier.h + radius * 2;
+    if (x >= ex && x <= ex + ew && y >= ey && y <= ey + eh) {
+      return {
+        x: clamp(x, radius, pier.x + pier.w - radius),
+        y: clamp(y, pier.y + radius, pier.y + pier.h - radius),
+      };
+    }
+  }
+  return {
+    x: clamp(x, radius, waterEdgeX - radius),
+    y: clamp(y, radius, cityHeight - radius),
+  };
+}
+
 export function resolveCircleVsRects(entity, radius, rects) {
   for (const rect of rects) {
     const [cx, cy] = closestPointOnRect(entity.x, entity.y, rect);
@@ -66,4 +93,34 @@ export function resolveCircleVsRects(entity, radius, rects) {
       entity.x += radius;
     }
   }
+}
+
+// Shared retro Web Audio helpers -- one AudioContext for the whole game
+// (Key Cloner beeps, the vehicle horn, etc.) instead of one per feature.
+let sharedAudioCtx = null;
+export function getAudioCtx() {
+  if (!sharedAudioCtx) {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (AC) sharedAudioCtx = new AC();
+  }
+  if (sharedAudioCtx && sharedAudioCtx.state === 'suspended') {
+    sharedAudioCtx.resume();
+  }
+  return sharedAudioCtx;
+}
+
+export function playTone(freq, duration = 0.09, type = 'square', gainLevel = 0.18, startTime = 0) {
+  const ctx = getAudioCtx();
+  if (!ctx) return;
+  const t0 = ctx.currentTime + startTime;
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.type = type;
+  osc.frequency.setValueAtTime(freq, t0);
+  gain.gain.setValueAtTime(gainLevel, t0);
+  gain.gain.exponentialRampToValueAtTime(0.0001, t0 + duration);
+  osc.connect(gain);
+  gain.connect(ctx.destination);
+  osc.start(t0);
+  osc.stop(t0 + duration);
 }

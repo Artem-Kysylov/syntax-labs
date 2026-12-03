@@ -27,8 +27,11 @@ body {
   background: #05030d;
   image-rendering: pixelated;
   image-rendering: crisp-edges;
-  max-width: 100vw;
-  max-height: 100vh;
+  /* Logical resolution is fixed (see constants.js); main.js sets the actual
+     displayed width/height below so the canvas scales responsively while
+     keeping its 16:10 aspect ratio and pixel-crisp upscaling. */
+  max-width: 98vw;
+  max-height: 98vh;
   outline: none;
   cursor: default;
   border: 2px solid #1a1430;
