@@ -4,7 +4,8 @@ const GAME_KEYS = new Set([
   'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
   'KeyW', 'KeyA', 'KeyS', 'KeyD',
   'ShiftLeft', 'ShiftRight',
-  'KeyE', 'KeyQ', 'KeyH', 'Enter', 'Space', 'Escape',
+  'KeyE', 'KeyQ', 'KeyH', 'KeyF', 'Enter', 'Space', 'Escape', 'Tab',
+  'Digit1', 'Digit2', 'Digit3',
 ]);
 
 export const Dir = Object.freeze({ UP: 'UP', DOWN: 'DOWN', LEFT: 'LEFT', RIGHT: 'RIGHT' });
@@ -17,9 +18,18 @@ const DIR_KEYS = {
 };
 
 export class InputManager {
-  constructor() {
+  constructor(canvas) {
     this.held = new Set();
     this.justPressed = new Set();
+
+    // Mouse aiming -- tracked in the canvas's own logical pixel space
+    // (CANVAS_WIDTH x CANVAS_HEIGHT), not raw client/viewport coordinates,
+    // so it lines up with Camera#screenToWorld regardless of how large the
+    // canvas is actually displayed (main.js scales it to fit the window).
+    this.mouseX = 0;
+    this.mouseY = 0;
+    this.mouseDown = false;
+    this.mouseJustPressed = false;
 
     window.addEventListener('keydown', (e) => {
       if (GAME_KEYS.has(e.code)) e.preventDefault();
@@ -34,7 +44,36 @@ export class InputManager {
     window.addEventListener('blur', () => {
       this.held.clear();
       this.justPressed.clear();
+      this.mouseDown = false;
     });
+
+    if (canvas) {
+      const toCanvasPos = (e) => {
+        const rect = canvas.getBoundingClientRect();
+        const scaleX = canvas.width / rect.width;
+        const scaleY = canvas.height / rect.height;
+        return { x: (e.clientX - rect.left) * scaleX, y: (e.clientY - rect.top) * scaleY };
+      };
+      canvas.addEventListener('mousemove', (e) => {
+        const pos = toCanvasPos(e);
+        this.mouseX = pos.x;
+        this.mouseY = pos.y;
+      });
+      canvas.addEventListener('mousedown', (e) => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        const pos = toCanvasPos(e);
+        this.mouseX = pos.x;
+        this.mouseY = pos.y;
+        if (!this.mouseDown) this.mouseJustPressed = true;
+        this.mouseDown = true;
+      });
+      window.addEventListener('mouseup', (e) => {
+        if (e.button !== 0) return;
+        this.mouseDown = false;
+      });
+      canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+    }
   }
 
   isDown(code) {
@@ -68,6 +107,7 @@ export class InputManager {
 
   endFrame() {
     this.justPressed.clear();
+    this.mouseJustPressed = false;
   }
 
   // Drops all held/just-pressed key state. Used when entering a context (like
@@ -77,5 +117,7 @@ export class InputManager {
   reset() {
     this.held.clear();
     this.justPressed.clear();
+    this.mouseDown = false;
+    this.mouseJustPressed = false;
   }
 }

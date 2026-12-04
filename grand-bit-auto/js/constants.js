@@ -25,6 +25,16 @@ export const BUILDING_SIZE = BLOCK_SIZE - ROAD_WIDTH - SIDEWALK_WIDTH * 2;
 export const CITY_WIDTH = GRID_COLS * BLOCK_SIZE;
 export const CITY_HEIGHT = GRID_ROWS * BLOCK_SIZE;
 
+// North perimeter -- row 0's road sits flush against world y = 0, so
+// map.js paints a sidewalk + low city/beach edge trim strip above it
+// (world y < 0) instead of leaving a bare void there. CAMERA_NORTH_MARGIN
+// is how far past y = 0 the camera's own vertical clamp (camera.js) is
+// allowed to scroll to actually reveal that strip instead of hard-cutting
+// the view at the road's center line; kept a little smaller than the
+// border's own depth so the camera never scrolls past painted ground.
+export const NORTH_BORDER_HEIGHT = 100;
+export const CAMERA_NORTH_MARGIN = 90;
+
 // ---------------------------------------------------------------------
 // Coastline -- Ocean Drive boulevard + beach + animated ocean along the
 // entire eastern edge of the map
@@ -96,6 +106,9 @@ export const PALETTE = {
   sidewalk: '#3b3a46',
   sidewalkLine: '#4d4c58',
   crosswalk: '#c7c3d6',
+  // Low grassy trim capping the map's northern edge, past the sidewalk.
+  cityEdgeTrim: '#2a3a2c',
+  cityEdgeTrimDark: '#1f2c21',
   buildingBase: ['#241b33', '#2c2140', '#1f1a30', '#2a2038'],
   windowLit: '#ffd27a',
   windowDark: '#140f22',
@@ -198,15 +211,22 @@ export const INTERACT_RANGE = 48;
 // ---------------------------------------------------------------------
 // Vehicles
 // ---------------------------------------------------------------------
+// maxHp: 75 for standard cars, 110 for the Pickup Truck/Van (beefier
+// hulls), 90 for the VCPD Cruiser -- tuned low for snappy 8-bit arcade
+// gunfights rather than realistic durability. See Vehicle's constructor in
+// vehicles.js, which reads this per-type instead of one flat default; the
+// Police Cruiser def here is the single source of truth for every spawn
+// site (patrol pool in #createPoliceCruisers, roadblock cruisers in
+// game.js#spawnRoadblock) -- neither overrides it with a higher value.
 export const VEHICLE_TYPES = [
-  { id: 'sedan', name: 'Sedan', locked: false, color: '#6b7b8c', trim: '#2b313a', length: 30, width: 16, maxSpeed: 215, accel: 150, turnRate: 2.6, grip: 0.90 },
-  { id: 'pickupTruck', name: 'Pickup Truck', locked: false, color: '#8a6a4e', trim: '#3d2e22', length: 34, width: 18, maxSpeed: 195, accel: 130, turnRate: 2.3, grip: 0.92 },
-  { id: 'van', name: 'Van', locked: false, color: '#d8d2c2', trim: '#8f8a7a', length: 34, width: 18, maxSpeed: 180, accel: 110, turnRate: 2.1, grip: 0.94 },
-  { id: 'muscleCar', name: 'Muscle Car', locked: false, color: '#cc2b2b', trim: '#140707', length: 30, width: 16, maxSpeed: 250, accel: 175, turnRate: 2.8, grip: 0.85 },
-  { id: 'sportsCar', name: 'Sports Car', locked: true, color: '#ffcc00', trim: '#1a1a1a', length: 28, width: 15, maxSpeed: 300, accel: 205, turnRate: 3.1, grip: 0.80 },
-  { id: 'policeCruiser', name: 'Police Cruiser', locked: true, color: '#1b3b8f', trim: '#ffffff', length: 31, width: 16, maxSpeed: 260, accel: 182, turnRate: 2.9, grip: 0.88 },
-  { id: 'convertible', name: 'Convertible', locked: true, color: '#ff5fae', trim: '#2a1020', length: 29, width: 15, maxSpeed: 270, accel: 192, turnRate: 3.0, grip: 0.82 },
-  { id: 'supercar', name: 'Supercar', locked: true, color: '#00e5ff', trim: '#062a30', length: 27, width: 14, maxSpeed: 330, accel: 225, turnRate: 3.3, grip: 0.78 },
+  { id: 'sedan', name: 'Sedan', locked: false, color: '#6b7b8c', trim: '#2b313a', length: 30, width: 16, maxSpeed: 215, accel: 150, turnRate: 2.6, grip: 0.90, maxHp: 75 },
+  { id: 'pickupTruck', name: 'Pickup Truck', locked: false, color: '#8a6a4e', trim: '#3d2e22', length: 34, width: 18, maxSpeed: 195, accel: 130, turnRate: 2.3, grip: 0.92, maxHp: 110 },
+  { id: 'van', name: 'Van', locked: false, color: '#d8d2c2', trim: '#8f8a7a', length: 34, width: 18, maxSpeed: 180, accel: 110, turnRate: 2.1, grip: 0.94, maxHp: 110 },
+  { id: 'muscleCar', name: 'Muscle Car', locked: false, color: '#cc2b2b', trim: '#140707', length: 30, width: 16, maxSpeed: 250, accel: 175, turnRate: 2.8, grip: 0.85, maxHp: 75 },
+  { id: 'sportsCar', name: 'Sports Car', locked: true, color: '#ffcc00', trim: '#1a1a1a', length: 28, width: 15, maxSpeed: 300, accel: 205, turnRate: 3.1, grip: 0.80, maxHp: 75 },
+  { id: 'policeCruiser', name: 'Police Cruiser', locked: true, color: '#1b3b8f', trim: '#ffffff', length: 31, width: 16, maxSpeed: 260, accel: 182, turnRate: 2.9, grip: 0.88, maxHp: 90 },
+  { id: 'convertible', name: 'Convertible', locked: true, color: '#ff5fae', trim: '#2a1020', length: 29, width: 15, maxSpeed: 270, accel: 192, turnRate: 3.0, grip: 0.82, maxHp: 75 },
+  { id: 'supercar', name: 'Supercar', locked: true, color: '#00e5ff', trim: '#062a30', length: 27, width: 14, maxSpeed: 330, accel: 225, turnRate: 3.3, grip: 0.78, maxHp: 75 },
 ];
 
 export const VEHICLE_SPAWNS = [
@@ -226,9 +246,9 @@ export const VEHICLE_SPAWNS = [
 // changes settle in more slowly, reading as smooth, drifty water momentum.
 // ---------------------------------------------------------------------
 export const BOAT_TYPES = [
-  { id: 'speedboat', name: 'Speedboat', locked: false, color: '#ff2b6b', trim: '#ffffff', length: 34, width: 14, maxSpeed: 260, accel: 140, turnRate: 1.3, grip: 0.55 },
-  { id: 'cabinCruiser', name: 'Cabin Cruiser', locked: false, color: '#f4ede0', trim: '#2b4a6b', length: 40, width: 18, maxSpeed: 190, accel: 95, turnRate: 1.0, grip: 0.5 },
-  { id: 'harborUtility', name: 'Harbor Utility Boat', locked: false, color: '#3a5f3a', trim: '#ffcc00', length: 32, width: 17, maxSpeed: 150, accel: 85, turnRate: 1.1, grip: 0.6 },
+  { id: 'speedboat', name: 'Speedboat', locked: false, color: '#ff2b6b', trim: '#ffffff', length: 34, width: 14, maxSpeed: 260, accel: 140, turnRate: 1.3, grip: 0.55, maxHp: 85 },
+  { id: 'cabinCruiser', name: 'Cabin Cruiser', locked: false, color: '#f4ede0', trim: '#2b4a6b', length: 40, width: 18, maxSpeed: 190, accel: 95, turnRate: 1.0, grip: 0.5, maxHp: 85 },
+  { id: 'harborUtility', name: 'Harbor Utility Boat', locked: false, color: '#3a5f3a', trim: '#ffcc00', length: 32, width: 17, maxSpeed: 150, accel: 85, turnRate: 1.1, grip: 0.6, maxHp: 85 },
 ];
 
 export const BOAT_SPAWNS = [
@@ -277,6 +297,10 @@ export const HONK_RADIUS = 260;
 // ---------------------------------------------------------------------
 export const PED_COUNT = 30;
 export const PED_RADIUS = 8;
+// Low enough that 1-2 Pistol/SMG hits reliably drop a civilian (hp <= 0)
+// into their knocked-down pose instead of them soaking several hits and
+// sprinting off looking unaffected.
+export const PED_HP = 25;
 export const PED_WALK_SPEED = 62;
 export const PED_SPRINT_SPEED = 180;
 export const PED_PANIC_DURATION = 2.2;
@@ -288,6 +312,307 @@ export const PED_SCARE_RADIUS = 80;
 // continuing its own block's ring -- always a straight crosswalk crossing,
 // never a diagonal cut through the intersection.
 export const PED_CROSSING_CHANCE = 0.25;
+
+// ---------------------------------------------------------------------
+// VCPD -- 1-5 star Wanted System, foot patrols, and police cruisers
+// (Phase 3A: AI chase/arrest only -- weapons/shooting land in Phase 3B)
+// ---------------------------------------------------------------------
+export const WANTED_MAX_STARS = 5;
+// Seconds the player must stay outside every cop/cruiser's detection radius
+// (while the HUD stars flash) before the Wanted Level wipes back to 0.
+export const WANTED_CLEAR_TIME = 12;
+// Debounce between individual star-gain events, so one continuous collision
+// (ped drag, cruiser sideswipe) can't rack up multiple stars in one beat --
+// repeated *separate* offenses still escalate the level over time.
+export const WANTED_STAR_COOLDOWN = 1.4;
+// A hijack/failed Key Cloner only counts as witnessed (+1 star) if a cop or
+// pedestrian is standing within this radius of the crime.
+export const CRIME_WITNESS_RADIUS = 240;
+
+export const COP_FOOT_COUNT = 7;
+export const COP_WALK_SPEED = 64;
+export const COP_SPRINT_SPEED = 188;
+export const COP_PATROL_LEASH = 260;
+// Indexed by current star level (0..5) -- how far away a foot cop notices
+// the player and breaks into a chase.
+export const COP_DETECT_RADIUS = [0, 150, 170, 190, 210, 230];
+export const COP_ARREST_RANGE = 15;
+export const COP_ARREST_HOLD_TIME = 1.5;
+
+export const CRUISER_COUNT = 4;
+export const CRUISER_DETECT_RADIUS = [0, 210, 240, 270, 300, 330];
+export const CRUISER_STOP_DIST = 60;
+// Indexed by star level -- 1 star follows at a moderate clip and parks up
+// to let an officer out; 2-5 stars floor it and ram/block aggressively.
+export const CRUISER_CHASE_THROTTLE = [0, 0.55, 0.9, 1, 1, 1];
+export const CRUISER_SIREN_MIN_STARS = 2;
+export const CRUISER_RAM_COOLDOWN = 1.2;
+
+export const BUSTED_OVERLAY_TIME = 2.6;
+export const WASTED_OVERLAY_TIME = 2.6;
+// HP lost per unit of relative speed above this threshold when a vehicle
+// (a ramming cruiser, any car) hits a character on foot.
+export const RAM_DAMAGE_SPEED_THRESHOLD = 40;
+export const RAM_DAMAGE_SCALE = 0.012;
+
+// ---------------------------------------------------------------------
+// Phase 3B -- player & VCPD weapons, shooting mechanics, bullets
+// ---------------------------------------------------------------------
+// fireRate is shots/sec before a shooter's own combatMultiplier (Lucia's
+// +25%) scales it up; damage is per-hit before that same multiplier scales
+// it up. `auto: true` keeps firing for as long as the trigger (mouse held /
+// Space|F held) stays down; `auto: false` is strictly one shot per press.
+// shotgun fires `pellets` separate short-range bullets per trigger pull
+// (spread evenly across `spreadCone` radians, plus a little jitter), each
+// consuming no extra ammo beyond the one shell Character#consumeShot burns.
+export const WEAPONS = {
+  unarmed: { id: 'unarmed', name: 'UNARMED', fireRate: 0, damage: 0, infiniteAmmo: true, startAmmo: 0, auto: false, spread: 0 },
+  pistol: { id: 'pistol', name: 'PISTOL', fireRate: 2.6, damage: 18, infiniteAmmo: true, startAmmo: Infinity, auto: false, spread: 0.03, bulletSpeed: 820 },
+  smg: { id: 'smg', name: 'SMG', fireRate: 9, damage: 9, infiniteAmmo: false, startAmmo: 90, auto: true, spread: 0.09, bulletSpeed: 900 },
+  shotgun: {
+    id: 'shotgun', name: 'SHOTGUN', fireRate: 1.1, damage: 11, infiniteAmmo: false, startAmmo: 24, auto: false,
+    spread: 0, bulletSpeed: 700, pellets: 5, spreadCone: 0.5,
+  },
+};
+export const SHOTGUN_PELLET_LIFETIME = 0.16;
+// Every weapon is available from the start except the Shotgun, which stays
+// locked (setWeapon/cycleWeapon refuse it) until Character#shotgunUnlocked
+// is set by a Pawn & Gun Shop visit.
+export const WEAPON_ORDER = ['unarmed', 'pistol', 'smg', 'shotgun'];
+export const WEAPON_SWITCH_KEYS = { Digit1: 'unarmed', Digit2: 'pistol', Digit3: 'smg', Digit4: 'shotgun' };
+
+// How long an on-foot character's sprite keeps facing the mouse cursor
+// after Left Click stops being held -- refreshed every frame the button is
+// down, so an `auto` weapon (SMG) held through a burst just keeps facing
+// the cursor, while a single-shot weapon's click still gets a readable
+// "aim and fire" pose instead of snapping back to movement-facing mid-recoil.
+export const AIM_OVERRIDE_HOLD_TIME = 0.35;
+
+export const BULLET_SPEED_DEFAULT = 820;
+export const BULLET_LIFETIME = 0.6;
+export const BULLET_RADIUS = 2.5;
+export const MUZZLE_FLASH_TIME = 0.06;
+export const IMPACT_SPARK_LIFETIME = 0.22;
+// Pad added around a vehicle's oriented bounding box for the swept bullet-
+// vs-vehicle hit test (see utils.js#segmentVehicleOBBHit) -- a bit more
+// generous than BULLET_RADIUS so a fast round clearly aimed at a car's
+// body never grazes past its exact rotated edge between frames.
+export const VEHICLE_BULLET_HIT_PAD = 4;
+
+// Firing a weapon within this radius of a cop/pedestrian is "witnessed" --
+// same concept CRIME_WITNESS_RADIUS covers for hijacking/Key Cloner.
+export const SHOOT_WITNESS_RADIUS = 240;
+// Hitting a VCPD officer (but not downing them) floors the Wanted Level at
+// 2; actually downing one floors it at 3 -- "at least 2-3 stars" per spec.
+export const COP_HIT_MIN_STARS = 2;
+export const COP_DOWN_MIN_STARS = 3;
+
+// Generous swept-hit radius for bullet-vs-character checks (tested along
+// the bullet's whole path this frame, not just its post-move point -- see
+// utils.js#segmentCircleHit) -- separate from CHAR_RADIUS/PED_RADIUS, which
+// are the tighter *physical* walking-collision radii. A wider hitbox here
+// just makes gunfights feel snappy/responsive and stops fast rounds (SMG,
+// pistol) from ever tunneling through a small on-foot target between frames.
+export const BULLET_HIT_RADIUS = 18;
+// Wider still for an on-foot VCPD officer specifically -- a 4-star
+// roadblock (or any cop standing beside a parked cruiser) puts a much
+// bigger vehicle hitbox right next to a small, easy-to-graze target; this
+// extra margin makes a shot aimed at the exposed officer register on them
+// instead of grazing past into the car's own outer hit margin.
+export const COP_BULLET_HIT_RADIUS = 22;
+
+// Brief on-hit feedback shared by every on-foot character that can take a
+// bullet -- an instant positional shove (arcade "knocked back by the shot")
+// plus a short sprite flash, applied in Character#applyHitFeedback.
+export const HIT_FLASH_TIME = 0.15;
+export const HIT_KNOCKBACK_DIST = 8;
+
+// VCPD combat escalation -- unarmed/melee-only below 2 stars (handled by
+// the existing Phase 3A CHASE/ARREST states), Pistol at 2-3, SMG at 4-5.
+export const COP_PISTOL_MIN_STARS = 2;
+export const COP_SMG_MIN_STARS = 4;
+// Low enough for snappy combat: 2 Pistol shots or 2-3 SMG rounds reliably
+// drop an officer (1-2 with Lucia's +25% combat multiplier).
+export const COP_HP = 32;
+export const COP_DOWNED_TIME = 3;
+// The last stretch of COP_DOWNED_TIME fades the knocked sprite out instead
+// of it just vanishing the instant the officer revives elsewhere.
+export const COP_DOWNED_FADE_TIME = 0.6;
+
+// A downed officer always drops a small SMG ammo pickup -- a bobbing
+// clip/box on the ground any on-foot character can walk over to collect.
+export const PICKUP_RADIUS = 10;
+export const PICKUP_SMG_AMMO_AMOUNT = 30;
+// Combat stance: keeps this far from the player per equipped weapon
+// (closes in if farther, backs off if closer) while strafing sideways.
+export const COP_COMBAT_RANGE = { pistol: 220, smg: 260 };
+export const COP_STRAFE_SPEED = 95;
+export const SMG_BURST_COUNT = 3;
+// Extra pause tacked onto the cooldown after a burst's last round, on top
+// of the SMG's own per-shot fireRate cooldown (which paces the 3 rounds
+// within the burst).
+export const SMG_BURST_PAUSE = 0.7;
+
+export const CRUISER_DISABLED_TIME = 5;
+
+// Companion passenger drive-by -- how far the AI companion riding shotgun
+// will engage a pursuing cop/cruiser from.
+export const DRIVE_BY_RANGE = 280;
+
+// ---------------------------------------------------------------------
+// Phase 3C -- Pay 'n' Spray, Pawn & Gun Shop, coastal alligators
+// ---------------------------------------------------------------------
+export const RESPRAY_DURATION = 1.5;
+export const RESPRAY_ZONE_W = 90;
+export const RESPRAY_ZONE_H = 60;
+// Entering the bay and stopping (speed under this) auto-triggers the
+// respray, same as pressing [E] does explicitly.
+export const RESPRAY_STOP_SPEED = 12;
+export const RESPRAY_COLORS = [
+  { color: '#ff2bd6', trim: '#1a0a16' },
+  { color: '#00eaff', trim: '#07262b' },
+  { color: '#ffcc00', trim: '#2b2206' },
+  { color: '#2bff8f', trim: '#0b2b1c' },
+  { color: '#b14bff', trim: '#1f0f33' },
+  { color: '#ff6b35', trim: '#331708' },
+  { color: '#5fd4ff', trim: '#0b2733' },
+  { color: '#ff8fd1', trim: '#330f24' },
+];
+
+// Vehicle durability -- a light crash-damage model that gives the Pay 'n'
+// Spray's "restores full vehicle durability" something real to restore.
+// Rammed by a pursuing cruiser, or slamming into a building hard enough,
+// chips away at it; nothing currently repairs it except a respray.
+export const VEHICLE_DEFAULT_HP = 75;
+export const CRASH_SPEED_THRESHOLD = 90;
+export const CRASH_DAMAGE_SCALE = 0.1;
+export const RAM_VEHICLE_DAMAGE = 10;
+
+// Progressive damage feedback, both purely cosmetic until VEHICLE_BURN_
+// HP_FRACTION: a light gray wisp of hood smoke kicks in first, as an early
+// "you're hurting it" read, well before the real warning stage.
+export const VEHICLE_SMOKE_HP_FRACTION = 0.65;
+// Burning warning: once a vehicle's hp drops to this fraction of its max
+// (bullets, a hard crash, a ram, blast damage -- anything routed through
+// Vehicle#takeDamage), the light smoke gives way to heavy dark smoke +
+// flickering 8-bit flame, and its remaining HP bleeds out on its own over
+// VEHICLE_BURN_DRAIN_TIME seconds -- a fast arcade burn-down into the
+// explosion, not a long grace window to casually bail out.
+export const VEHICLE_BURN_HP_FRACTION = 0.35;
+export const VEHICLE_BURN_DRAIN_TIME = 1.2;
+// How long a wreck's embers keep flickering before going fully cold (purely
+// cosmetic -- the wreck itself only despawns once off-screen, see game.js).
+export const VEHICLE_WRECK_EMBER_TIME = 6;
+
+// 8-bit explosion -- multi-ring fireball, flying debris, a subtle camera
+// shake, and a blast radius that damages cops/pedestrians/other vehicles
+// (which can chain-react) and the player, scaled down linearly with
+// distance from the blast center.
+export const VEHICLE_EXPLOSION_RADIUS = 110;
+export const VEHICLE_EXPLOSION_DAMAGE = 70;
+export const VEHICLE_EXPLOSION_FX_TIME = 0.45;
+export const VEHICLE_EXPLOSION_SHAKE_MAG = 7;
+export const VEHICLE_EXPLOSION_SHAKE_TIME = 0.35;
+export const VEHICLE_EXPLOSION_DEBRIS_COUNT = 10;
+// Margin (world px) past the camera's own viewport before an exploded
+// vehicle's charred wreck is considered safely "off-screen" and cleaned up
+// (a story vehicle resets to its original spawn; a traffic car recycles
+// like any other far-off car -- see game.js#cleanupWrecks).
+export const VEHICLE_WRECK_DESPAWN_MARGIN = 120;
+
+export const GUNSHOP_ZONE_W = 70;
+export const GUNSHOP_ZONE_H = 60;
+export const KEVLAR_MAX = 100;
+
+export const TOAST_DURATION = 2.2;
+
+// Coastal alligators -- bask/patrol slowly within their stretch of
+// sand/quay until any human (player, companion, or a pursuing cop) wanders
+// inside GATOR_AGGRO_RADIUS, then lunge and bite on contact.
+export const GATOR_COUNT_BEACH = 2;
+export const GATOR_COUNT_DOCKS = 2;
+export const GATOR_RADIUS = 14;
+export const GATOR_HP = 50;
+export const GATOR_BASK_SPEED = 24;
+export const GATOR_LUNGE_SPEED = 150;
+export const GATOR_AGGRO_RADIUS = 140;
+export const GATOR_BITE_RANGE = 22;
+export const GATOR_BITE_DAMAGE = 15;
+export const GATOR_BITE_COOLDOWN = 1.2;
+export const GATOR_RESPAWN_TIME = 6;
+export const GATOR_IDLE_MIN = 1;
+export const GATOR_IDLE_MAX = 3;
+
+// ---------------------------------------------------------------------
+// 4-Star VCPD Roadblocks -- a single-active blockade of parked cruisers,
+// barricades, and covering officers thrown up ahead of a fleeing player
+// once the Wanted Level hits 4 stars and they're driving fast. Despawns
+// once the player drives far away or drops below 4 stars, then sits on
+// cooldown before another can be thrown up.
+// ---------------------------------------------------------------------
+export const ROADBLOCK_MIN_WANTED_STARS = 4;
+export const ROADBLOCK_TRIGGER_MIN_SPEED = 70;
+// ~1.5-2 city blocks ahead of the player, along their current heading.
+export const ROADBLOCK_LOOKAHEAD_MIN = BLOCK_SIZE * 1.5;
+export const ROADBLOCK_LOOKAHEAD_MAX = BLOCK_SIZE * 2.1;
+export const ROADBLOCK_COOLDOWN = 18;
+export const ROADBLOCK_DESPAWN_DIST = 1000;
+export const ROADBLOCK_CRUISER_COUNT = 2;
+export const ROADBLOCK_BARRICADE_COUNT_MIN = 2;
+export const ROADBLOCK_BARRICADE_COUNT_MAX = 3;
+export const ROADBLOCK_OFFICER_COUNT_MIN = 2;
+export const ROADBLOCK_OFFICER_COUNT_MAX = 3;
+// How far behind its cruiser (along the road, away from the player's
+// approach) a covering officer's anchor point sits.
+export const ROADBLOCK_OFFICER_COVER_OFFSET = 34;
+export const ROADBLOCK_OFFICER_ENGAGE_RADIUS = 440;
+export const ROADBLOCK_CRUISER_LATERAL_OFFSET = 15;
+export const ROADBLOCK_CRUISER_STAGGER_ANGLE = 0.38;
+export const ROADBLOCK_BARRICADE_LATERAL_OFFSET = 36;
+
+// Ramming physics -- roadblock cruisers (and barricades) are dynamic
+// bodies, unlike parked story-mode vehicles which never move: a hard hit
+// shoves + spins them aside instead of dead-stopping the player's car like
+// a building wall would.
+export const ROADBLOCK_CRUISER_MASS = 1.4;
+export const ROADBLOCK_RAM_IMPULSE_SCALE = 0.62;
+export const ROADBLOCK_RAM_SPIN_SCALE = 0.0022;
+export const ROADBLOCK_RAM_PLAYER_SPEED_LOSS = 0.45;
+export const ROADBLOCK_RAM_PLAYER_DAMAGE_SCALE = 0.05;
+export const ROADBLOCK_RAM_CRUISER_DAMAGE_SCALE = 0.18;
+export const ROADBLOCK_BODY_FRICTION = 2.2;
+export const ROADBLOCK_SPARK_COUNT = 6;
+
+// ---------------------------------------------------------------------
+// Retro 8-bit blood VFX -- a brief dark-red/crimson particle burst on
+// every hit (bullet or a hard vehicle knockdown) plus a persistent
+// ground-layer splatter decal on a knockdown/defeat, for VCPD officers
+// and pedestrians alike. See game.js#spawnBloodBurst/#spawnBloodSplatter.
+// ---------------------------------------------------------------------
+export const BLOOD_COLORS = ['#8b0000', '#a30f1f', '#6b0000', '#c81c2e'];
+export const BLOOD_BURST_MIN = 6;
+export const BLOOD_BURST_MAX = 10;
+export const BLOOD_PARTICLE_LIFE_MIN = 0.35;
+export const BLOOD_PARTICLE_LIFE_MAX = 0.55;
+// 1/s decay rate on particle velocity -- high enough that the burst
+// scatters briefly, then settles rather than flying far (unlike the
+// floatier vehicle-explosion debris).
+export const BLOOD_PARTICLE_DRAG = 7;
+// Ground splatters: capped pool (oldest recycled first) so a long fight
+// never grows unbounded; each lives at full strength for most of
+// BLOOD_SPLATTER_LIFETIME seconds, then fades out over the last
+// BLOOD_SPLATTER_FADE_TIME of it.
+export const BLOOD_SPLATTER_MAX = 45;
+export const BLOOD_SPLATTER_LIFETIME = 18;
+export const BLOOD_SPLATTER_FADE_TIME = 2;
+// Debounce between separate vehicle-knockdown hits on the same officer --
+// mirrors PED_PANIC_DURATION's role for pedestrians (gated by their own
+// panicTimer instead), just time-based since cops don't idle in one state
+// long enough to rely on that.
+export const COP_VEHICLE_HIT_COOLDOWN = 1.5;
+// How long a defeated (hp <= 0) pedestrian lingers before aging out of the
+// world, same ttl mechanism createBailoutPedestrian already uses.
+export const PED_DEFEATED_FADE_TIME = 2.5;
 
 export const PED_OUTFITS = {
   city: [

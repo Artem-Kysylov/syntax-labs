@@ -1,7 +1,7 @@
 // Grand Bit Auto VI :: title screen, character select, and HUD overlays
 
-import { CANVAS_WIDTH, CANVAS_HEIGHT, CHARACTERS } from './constants.js';
-import { drawGlow } from './utils.js';
+import { CANVAS_WIDTH, CANVAS_HEIGHT, CHARACTERS, WANTED_MAX_STARS, WEAPONS } from './constants.js';
+import { drawGlow, clamp } from './utils.js';
 import { SPRITE_FRAMES, drawSpriteFrame, isSheetReady } from './sprites.js';
 
 const STAT_ORDER = ['DRIVING', 'HACKING', 'SPEED', 'COMBAT'];
@@ -214,12 +214,188 @@ export function drawCharSelect(ctx, selectedIndex, time) {
   ctx.restore();
 }
 
+// A single 5-point star path centered at (x, y) with "radius" s.
+function drawStarIcon(ctx, x, y, s, color) {
+  ctx.save();
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  for (let i = 0; i < 5; i++) {
+    const a = (Math.PI * 2 * i) / 5 - Math.PI / 2;
+    const a2 = a + Math.PI / 5;
+    const ox = x + Math.cos(a) * s;
+    const oy = y + Math.sin(a) * s;
+    const ix = x + Math.cos(a2) * s * 0.42;
+    const iy = y + Math.sin(a2) * s * 0.42;
+    if (i === 0) ctx.moveTo(ox, oy); else ctx.lineTo(ox, oy);
+    ctx.lineTo(ix, iy);
+  }
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
+// Top-right Wanted Level HUD: WANTED_MAX_STARS pips, dimmed gray at 0,
+// glowing gold per active star -- and once the player's slipped every
+// cop/cruiser's detection radius (game.wantedClearTimer > 0), every lit
+// star blinks for the rest of the ~12s escape window instead of glowing
+// steady, so the player can see the cooldown is live.
+function drawWantedStars(ctx, game) {
+  const stars = game.wantedStars || 0;
+  const size = 15;
+  const gap = 5;
+  const totalW = WANTED_MAX_STARS * size + (WANTED_MAX_STARS - 1) * gap;
+  const padX = 12;
+  const padY = 8;
+  const boxW = totalW + padX * 2;
+  const boxH = size + padY * 2;
+  const x0 = CANVAS_WIDTH - boxW - 10;
+  const y0 = 10;
+
+  ctx.save();
+  ctx.fillStyle = 'rgba(10,8,20,0.7)';
+  ctx.fillRect(x0, y0, boxW, boxH);
+  ctx.strokeStyle = stars > 0 ? '#ffcc00' : '#4a4660';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(x0, y0, boxW, boxH);
+
+  const escaping = game.wantedClearTimer > 0;
+  const blinkOn = !escaping || Math.floor(game.time * 6) % 2 === 0;
+
+  for (let i = 0; i < WANTED_MAX_STARS; i++) {
+    const sx = x0 + padX + i * (size + gap) + size / 2;
+    const sy = y0 + boxH / 2;
+    const active = i < stars;
+    let color = 'rgba(255,255,255,0.14)';
+    if (active) color = blinkOn ? '#ffcc00' : 'rgba(255,204,0,0.2)';
+    drawStarIcon(ctx, sx, sy, size * 0.52, color);
+    if (active && blinkOn) drawGlow(ctx, sx, sy, 16, 'rgba(255,204,0,0.4)');
+  }
+  ctx.restore();
+}
+
+// A tiny 8-bit silhouette for the active weapon -- a fist for unarmed, a
+// stubby pistol, a longer SMG with a stick-down magazine, or a wide-barreled
+// pump shotgun with a visible foregrip.
+function drawWeaponIcon(ctx, id, x, y, s, color) {
+  ctx.save();
+  ctx.fillStyle = color;
+  switch (id) {
+    case 'pistol':
+      ctx.fillRect(x - s * 0.45, y - s * 0.12, s * 0.75, s * 0.24);
+      ctx.fillRect(x - s * 0.08, y - s * 0.12, s * 0.22, s * 0.46);
+      break;
+    case 'smg':
+      ctx.fillRect(x - s * 0.5, y - s * 0.12, s, s * 0.22);
+      ctx.fillRect(x - s * 0.1, y - s * 0.12, s * 0.2, s * 0.48);
+      ctx.fillRect(x + s * 0.28, y - s * 0.3, s * 0.2, s * 0.18);
+      break;
+    case 'shotgun':
+      ctx.fillRect(x - s * 0.55, y - s * 0.16, s * 1.05, s * 0.3);
+      ctx.fillRect(x - s * 0.2, y - s * 0.16, s * 0.3, s * 0.5);
+      ctx.fillRect(x - s * 0.5, y + s * 0.02, s * 0.3, s * 0.18);
+      break;
+    default:
+      ctx.beginPath();
+      ctx.arc(x, y, s * 0.26, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+  }
+  ctx.restore();
+}
+
+// Weapon + ammo readout -- stacks directly beneath the Wanted Stars box
+// (same width/x-offset), showing the active character's current loadout
+// and how much ammo is left (infinity glyph for the Pistol's reserve).
+function drawWeaponHUD(ctx, game) {
+  const active = game.characters[game.activeIndex];
+  const w = WEAPONS[active.weapon] || WEAPONS.unarmed;
+
+  const starSize = 15;
+  const starGap = 5;
+  const totalW = WANTED_MAX_STARS * starSize + (WANTED_MAX_STARS - 1) * starGap;
+  const padX = 12;
+  const boxW = totalW + padX * 2;
+  const boxH = 36;
+  const x0 = CANVAS_WIDTH - boxW - 10;
+  const wantedBoxH = starSize + 8 * 2;
+  const y0 = 10 + wantedBoxH + 6;
+
+  ctx.save();
+  ctx.fillStyle = 'rgba(10,8,20,0.7)';
+  ctx.fillRect(x0, y0, boxW, boxH);
+  ctx.strokeStyle = '#00eaff';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(x0, y0, boxW, boxH);
+
+  drawWeaponIcon(ctx, active.weapon, x0 + 20, y0 + boxH / 2, 20, '#ffffff');
+
+  ctx.textAlign = 'left';
+  ctx.font = '8px "Press Start 2P", monospace';
+  ctx.fillStyle = '#ffffff';
+  ctx.fillText(w.name, x0 + 42, y0 + 16);
+
+  let ammoText = '';
+  if (w.id === 'smg') ammoText = `AMMO ${active.ammo.smg ?? w.startAmmo}`;
+  else if (w.id === 'shotgun') ammoText = `AMMO ${active.ammo.shotgun ?? w.startAmmo}`;
+  else if (w.id === 'pistol') ammoText = 'AMMO INF';
+  ctx.font = '7px "Press Start 2P", monospace';
+  ctx.fillStyle = '#ffcc00';
+  ctx.fillText(ammoText, x0 + 42, y0 + 28);
+  ctx.restore();
+}
+
+// Classic retro "BUSTED" / "WASTED" banner, shown full-screen while
+// game.endState freezes the world for a beat before the respawn.
+function drawEndStateOverlay(ctx, game) {
+  const busted = game.endState === 'BUSTED';
+  const label = busted ? 'BUSTED!' : 'WASTED!';
+  const color = busted ? '#2b6bff' : '#ff2b2b';
+  const sub = busted ? 'TAKEN TO VCPD...' : 'RUSHED TO VICE GENERAL...';
+
+  ctx.save();
+  ctx.fillStyle = 'rgba(4,2,10,0.7)';
+  ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+
+  ctx.textAlign = 'center';
+  ctx.font = '34px "Press Start 2P", monospace';
+  ctx.fillStyle = color;
+  ctx.fillText(label, CANVAS_WIDTH / 2 + 3, CANVAS_HEIGHT / 2 + 3);
+  ctx.fillStyle = '#ffffff';
+  ctx.fillText(label, CANVAS_WIDTH / 2, CANVAS_HEIGHT / 2);
+
+  ctx.font = '9px "Press Start 2P", monospace';
+  ctx.fillStyle = '#cfcfe0';
+  ctx.fillText(sub, CANVAS_WIDTH / 2, CANVAS_HEIGHT / 2 + 36);
+  ctx.restore();
+}
+
+// Brief confirmation banner -- "VEHICLE RESPRAYED!", "GEARED UP!" -- fading
+// out over its last half-second.
+function drawToast(ctx, game) {
+  if (!game.toast) return;
+  const alpha = clamp(game.toastTimer / 0.6, 0, 1);
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.textAlign = 'center';
+  ctx.font = '11px "Press Start 2P", monospace';
+  const w = ctx.measureText(game.toast).width + 32;
+  const y = 130;
+  ctx.fillStyle = 'rgba(10,8,20,0.85)';
+  ctx.fillRect(CANVAS_WIDTH / 2 - w / 2, y, w, 30);
+  ctx.strokeStyle = '#2bff8f';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(CANVAS_WIDTH / 2 - w / 2, y, w, 30);
+  ctx.fillStyle = '#2bff8f';
+  ctx.fillText(game.toast, CANVAS_WIDTH / 2, y + 20);
+  ctx.restore();
+}
+
 export function drawHUD(ctx, game) {
   const active = game.characters[game.activeIndex];
   const other = game.characters[1 - game.activeIndex];
 
   const boxW = 272;
-  const boxH = 70;
+  const boxH = 108;
   ctx.save();
   ctx.font = '8px "Press Start 2P", monospace';
   ctx.textAlign = 'left';
@@ -233,7 +409,7 @@ export function drawHUD(ctx, game) {
   const badgeFrames = SPRITE_FRAMES[active.id];
   if (badgeFrames && isSheetReady(active.id)) {
     const bust = badgeFrames.portraitBust;
-    const badgeH = boxH - 22;
+    const badgeH = boxH - 44;
     const badgeW = badgeH * (bust.w / bust.h);
     ctx.save();
     ctx.imageSmoothingEnabled = false;
@@ -251,7 +427,38 @@ export function drawHUD(ctx, game) {
   ctx.fillText(active.def.perks[0], textX, 52);
   ctx.font = '8px "Press Start 2P", monospace';
   ctx.fillStyle = '#ffffff';
-  ctx.fillText('[Q] SWITCH CHARACTER', textX, 68);
+  ctx.fillText('[Q] SWITCH  [TAB] WEAPON', textX, 68);
+
+  // HP bar -- green above half, amber under half, red critical.
+  const barX = 16;
+  const barY = 80;
+  const barW = boxW - 12;
+  const barH = 11;
+  const hpFrac = clamp(active.hp / active.maxHP, 0, 1);
+  const hpColor = hpFrac > 0.5 ? '#2bff8f' : hpFrac > 0.25 ? '#ffcc00' : '#ff3b3b';
+  ctx.strokeStyle = 'rgba(255,255,255,0.4)';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(barX, barY, barW, barH);
+  ctx.fillStyle = hpColor;
+  ctx.fillRect(barX, barY, barW * hpFrac, barH);
+  ctx.font = '6px "Press Start 2P", monospace';
+  ctx.fillStyle = '#ffffff';
+  ctx.textAlign = 'center';
+  ctx.fillText(`HP ${Math.ceil(active.hp)}/${active.maxHP}`, barX + barW / 2, barY + barH - 2);
+  ctx.textAlign = 'left';
+
+  // Kevlar armor bar -- absorbs incoming damage before HP (Pawn & Gun Shop).
+  const armorY = barY + barH + 3;
+  const armorFrac = clamp(active.armor / active.maxArmor, 0, 1);
+  ctx.strokeStyle = 'rgba(255,255,255,0.4)';
+  ctx.strokeRect(barX, armorY, barW, barH);
+  ctx.fillStyle = '#5fa8ff';
+  ctx.fillRect(barX, armorY, barW * armorFrac, barH);
+  ctx.font = '6px "Press Start 2P", monospace';
+  ctx.fillStyle = '#ffffff';
+  ctx.textAlign = 'center';
+  ctx.fillText(`ARMOR ${Math.ceil(active.armor)}/${active.maxArmor}`, barX + barW / 2, armorY + barH - 2);
+  ctx.textAlign = 'left';
   ctx.restore();
 
   if (game.prompt) {
@@ -267,4 +474,9 @@ export function drawHUD(ctx, game) {
     ctx.fillText(game.prompt, CANVAS_WIDTH / 2, CANVAS_HEIGHT - 57);
     ctx.restore();
   }
+
+  drawWantedStars(ctx, game);
+  drawWeaponHUD(ctx, game);
+  drawToast(ctx, game);
+  if (game.endState) drawEndStateOverlay(ctx, game);
 }

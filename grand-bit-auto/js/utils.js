@@ -95,6 +95,114 @@ export function resolveCircleVsRects(entity, radius, rects) {
   }
 }
 
+// Circle-vs-oriented-bounding-box push-out, same shape as
+// resolveCircleVsRects above but for a vehicle's actual (rotated) footprint
+// instead of an axis-aligned rect -- keeps on-foot characters from walking
+// through a parked or moving car's body at any heading, not just when it
+// happens to be axis-aligned. `vehicles` is any list of real Vehicle
+// instances ({x, y, angle, def: {length, width}}); `exclude`, if given, is
+// skipped (the one vehicle this entity is currently seated in or actively
+// walking up to board/exit).
+export function resolveCircleVsVehicles(entity, radius, vehicles, exclude = null) {
+  for (const v of vehicles) {
+    if (v === exclude) continue;
+    const hw = v.def.length / 2;
+    const hh = v.def.width / 2;
+    const cos = Math.cos(v.angle);
+    const sin = Math.sin(v.angle);
+    const dx = entity.x - v.x;
+    const dy = entity.y - v.y;
+    // World -> vehicle-local space (inverse rotation by -angle).
+    const lx = dx * cos + dy * sin;
+    const ly = -dx * sin + dy * cos;
+    const clx = clamp(lx, -hw, hw);
+    const cly = clamp(ly, -hh, hh);
+    const ddx = lx - clx;
+    const ddy = ly - cly;
+    const d = Math.hypot(ddx, ddy);
+    if (d < radius && d > 0.0001) {
+      const push = radius - d;
+      const nx = ddx / d;
+      const ny = ddy / d;
+      // Rotate the local push normal back into world space (+angle).
+      entity.x += (nx * cos - ny * sin) * push;
+      entity.y += (nx * sin + ny * cos) * push;
+    } else if (d <= 0.0001) {
+      // Entity center sits exactly inside the box (rare) -- nudge out
+      // along the box's own local-X axis as a simple, stable fallback.
+      entity.x += cos * radius;
+      entity.y += sin * radius;
+    }
+  }
+}
+
+// Swept segment-vs-oriented-bounding-box hit test: true if the segment
+// (x1,y1)->(x2,y2) -- a fast bullet's whole path for this one frame -- ever
+// crosses `vehicle`'s rotated footprint, expanded by `pad` on every side,
+// not just whether its post-move endpoint happens to land inside it. A
+// fast round can otherwise clear a parked/moving car's hitbox entirely
+// between two single-point samples and never register a hit at all.
+//
+// Transforms both endpoints into the vehicle's local (unrotated) space,
+// then runs the standard segment-vs-AABB slab test against the box
+// [-hw, hw] x [-hh, hh] there.
+export function segmentVehicleOBBHit(x1, y1, x2, y2, vehicle, pad = 0) {
+  const hw = vehicle.def.length / 2 + pad;
+  const hh = vehicle.def.width / 2 + pad;
+  const cos = Math.cos(vehicle.angle);
+  const sin = Math.sin(vehicle.angle);
+
+  const dx1 = x1 - vehicle.x, dy1 = y1 - vehicle.y;
+  const dx2 = x2 - vehicle.x, dy2 = y2 - vehicle.y;
+  const lx1 = dx1 * cos + dy1 * sin, ly1 = -dx1 * sin + dy1 * cos;
+  const lx2 = dx2 * cos + dy2 * sin, ly2 = -dx2 * sin + dy2 * cos;
+
+  const dx = lx2 - lx1;
+  const dy = ly2 - ly1;
+  let tMin = 0;
+  let tMax = 1;
+
+  if (Math.abs(dx) < 1e-6) {
+    if (lx1 < -hw || lx1 > hw) return false;
+  } else {
+    let t1 = (-hw - lx1) / dx;
+    let t2 = (hw - lx1) / dx;
+    if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+    tMin = Math.max(tMin, t1);
+    tMax = Math.min(tMax, t2);
+    if (tMin > tMax) return false;
+  }
+
+  if (Math.abs(dy) < 1e-6) {
+    if (ly1 < -hh || ly1 > hh) return false;
+  } else {
+    let t1 = (-hh - ly1) / dy;
+    let t2 = (hh - ly1) / dy;
+    if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+    tMin = Math.max(tMin, t1);
+    tMax = Math.min(tMax, t2);
+    if (tMin > tMax) return false;
+  }
+
+  return true;
+}
+
+// Swept segment-vs-circle hit test: true if the segment (x1,y1)->(x2,y2) --
+// a fast bullet's path for this one frame -- ever comes within `r` of
+// (cx, cy), not just whether its post-move endpoint happens to land inside
+// the circle. A fast bullet can clear an entire small hitbox in one frame's
+// point-sample; this catches it anywhere along the frame's travel instead.
+export function segmentCircleHit(x1, y1, x2, y2, cx, cy, r) {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const lenSq = dx * dx + dy * dy;
+  let t = lenSq > 0.0001 ? ((cx - x1) * dx + (cy - y1) * dy) / lenSq : 0;
+  t = clamp(t, 0, 1);
+  const px = x1 + dx * t;
+  const py = y1 + dy * t;
+  return Math.hypot(cx - px, cy - py) <= r;
+}
+
 // Shared retro Web Audio helpers -- one AudioContext for the whole game
 // (Key Cloner beeps, the vehicle horn, etc.) instead of one per feature.
 let sharedAudioCtx = null;

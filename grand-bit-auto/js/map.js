@@ -3,13 +3,27 @@
 
 import {
   GRID_COLS, GRID_ROWS, BLOCK_SIZE, ROAD_WIDTH, SIDEWALK_WIDTH, BUILDING_SIZE,
-  CITY_WIDTH, CITY_HEIGHT, WORLD_WIDTH, WORLD_HEIGHT,
+  CITY_WIDTH, CITY_HEIGHT, WORLD_WIDTH, WORLD_HEIGHT, NORTH_BORDER_HEIGHT,
   OCEAN_DRIVE_WIDTH, WATER_EDGE_X,
   OCEAN_DRIVE_X, BOARDWALK_X, SAND_X,
   DOCKS_Y_START, DOCK_BUILDINGS, PIERS,
   PALETTE, LANDMARKS, CANVAS_WIDTH,
+  RESPRAY_ZONE_W, RESPRAY_ZONE_H, GUNSHOP_ZONE_W, GUNSHOP_ZONE_H,
 } from './constants.js';
-import { drawGlow } from './utils.js';
+import { drawGlow, clamp } from './utils.js';
+
+// A landmark building's own service-zone trigger rect: centered on its
+// south edge, overlapping a little sidewalk then sitting out in the road
+// strip every block has there -- the "bay"/"entrance" a vehicle or
+// pedestrian actually walks/drives into.
+function zoneInFrontOf(building, w, h) {
+  return {
+    x: building.x + building.w / 2 - w / 2,
+    y: building.y + building.h + 4,
+    w,
+    h,
+  };
+}
 
 function hash2(a, b) {
   const h = Math.sin(a * 127.1 + b * 311.7) * 43758.5453;
@@ -157,6 +171,15 @@ export class CityMap {
     this.rowLines = [];
     for (let i = 0; i <= GRID_ROWS; i++) this.rowLines.push(i * BLOCK_SIZE);
 
+    // North perimeter border -- a tree-lined sidewalk + low edge trim strip
+    // above row 0's road (world y < 0), see #drawNorthBorder. One palm per
+    // column line, same corner-spacing idea as the in-grid ones above.
+    this.northPalms = this.colLines.map((x, i) => ({
+      x: clamp(x + (i % 2 === 0 ? 1 : -1) * 10, 10, CITY_WIDTH - 10),
+      y: -(NORTH_BORDER_HEIGHT * 0.55),
+      seed: hash2(i * 13 + 3, 97),
+    }));
+
     this.beachProps = this.buildBeachProps();
 
     // Viceport Docks: buildings get a `.landmark` wrapper so the existing
@@ -171,6 +194,75 @@ export class CityMap {
     }));
     this.piers = PIERS;
     this.buoys = this.buildBuoys();
+
+    const payNSpray = this.buildings.find((b) => b.landmark && b.landmark.id === 'payNSpray');
+    const pawnShop = this.buildings.find((b) => b.landmark && b.landmark.id === 'pawnShop');
+    this.payNSprayZone = payNSpray ? zoneInFrontOf(payNSpray, RESPRAY_ZONE_W, RESPRAY_ZONE_H) : null;
+    this.pawnShopZone = pawnShop ? zoneInFrontOf(pawnShop, GUNSHOP_ZONE_W, GUNSHOP_ZONE_H) : null;
+
+    this.gatorZones = this.buildGatorZones();
+  }
+
+  // Two wander strips alligators are confined to: a stretch of the southern
+  // Ocean Beach sand (just north of where the Docks start), and the
+  // Viceport Docks quay around its piers -- never the boardwalk, streets,
+  // or open water.
+  buildGatorZones() {
+    const beach = {
+      type: 'beach',
+      minX: SAND_X + 14, maxX: WATER_EDGE_X - 14,
+      minY: DOCKS_Y_START - 240, maxY: DOCKS_Y_START - 20,
+    };
+    const docks = {
+      type: 'docks',
+      minX: BOARDWALK_X + 14, maxX: WATER_EDGE_X - 14,
+      minY: DOCKS_Y_START + 20, maxY: CITY_HEIGHT - 20,
+    };
+    return { beach, docks };
+  }
+
+  getPayNSprayZone() {
+    return this.payNSprayZone;
+  }
+
+  getPawnShopZone() {
+    return this.pawnShopZone;
+  }
+
+  getGatorZones() {
+    return this.gatorZones;
+  }
+
+  // 4-Star VCPD Roadblocks -- given the player's land vehicle, looks
+  // `lookAheadMin`-`lookAheadMax` px ahead along its current heading and
+  // snaps the cross axis onto this vehicle's own road corridor (the
+  // nearest row/col line of the grid drawn by #draw), so the roadblock
+  // always lands square across a straight street instead of at an angle
+  // or inside a building. Returns null if the vehicle is essentially
+  // stationary (no heading to look ahead along).
+  findRoadblockSpawn(vehicle, lookAheadMin, lookAheadMax) {
+    const vlen = Math.hypot(vehicle.vx, vehicle.vy);
+    if (vlen < 1) return null;
+    const dirX = vehicle.vx / vlen;
+    const dirY = vehicle.vy / vlen;
+    const lookAhead = lookAheadMin + Math.random() * (lookAheadMax - lookAheadMin);
+    const horizontal = Math.abs(dirX) >= Math.abs(dirY);
+
+    const nearestLine = (v, lines) => lines.reduce(
+      (best, l) => (Math.abs(l - v) < Math.abs(best - v) ? l : best),
+      lines[0]
+    );
+
+    let x, y;
+    if (horizontal) {
+      y = nearestLine(vehicle.y, this.rowLines);
+      x = clamp(vehicle.x + dirX * lookAhead, ROAD_WIDTH * 2, CITY_WIDTH - ROAD_WIDTH * 2);
+    } else {
+      x = nearestLine(vehicle.x, this.colLines);
+      y = clamp(vehicle.y + dirY * lookAhead, ROAD_WIDTH * 2, CITY_HEIGHT - ROAD_WIDTH * 2);
+    }
+
+    return { x, y, dirX, dirY };
   }
 
   buildBuoys() {
@@ -230,6 +322,8 @@ export class CityMap {
     // City floor
     ctx.fillStyle = PALETTE.sidewalk;
     ctx.fillRect(0, 0, CITY_WIDTH, CITY_HEIGHT);
+
+    this.drawNorthBorder(ctx);
 
     // Coastline bands, west to east -- the southern stretch (Viceport Docks)
     // swaps the boardwalk/sand finish for concrete quay.
@@ -304,6 +398,36 @@ export class CityMap {
     this.drawBeachTexture(ctx);
     this.drawQuayTexture(ctx);
     for (const prop of this.beachProps) this.drawBeachProp(ctx, prop, time);
+
+    this.drawServiceZones(ctx, time);
+  }
+
+  // Glowing interactive markers for the Pay 'n' Spray bay and the Pawn &
+  // Gun Shop entrance -- a pulsing dashed outline plus an additive glow in
+  // the landmark's own neon color, with its icon centered in the zone.
+  drawServiceZones(ctx, time) {
+    if (this.payNSprayZone) this.drawServiceZone(ctx, this.payNSprayZone, '#00eaff', 'spray', time);
+    if (this.pawnShopZone) this.drawServiceZone(ctx, this.pawnShopZone, '#b14bff', 'gun', time, 0.6);
+  }
+
+  drawServiceZone(ctx, zone, color, icon, time, phaseOffset = 0) {
+    const cx = zone.x + zone.w / 2;
+    const cy = zone.y + zone.h / 2;
+    const pulse = 0.55 + Math.sin(time * 3 + phaseOffset) * 0.45;
+
+    drawGlow(ctx, cx, cy, Math.max(zone.w, zone.h) * 0.8, `rgba(${hexGlow(color)}, ${0.3 * pulse})`);
+
+    ctx.save();
+    ctx.globalAlpha = 0.5 + pulse * 0.3;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2;
+    ctx.setLineDash([8, 6]);
+    ctx.lineDashOffset = -time * 20;
+    ctx.strokeRect(zone.x, zone.y, zone.w, zone.h);
+    ctx.setLineDash([]);
+    ctx.restore();
+
+    drawIcon(ctx, icon, cx, cy, 20, color);
   }
 
   drawCrosswalk(ctx, cx, cy) {
@@ -318,6 +442,30 @@ export class CityMap {
       ctx.fillRect(cx + o, cy - half - 18, stripeW, 14);
       ctx.fillRect(cx + o, cy + half + 4, stripeW, 14);
     }
+  }
+
+  // Caps the map's northern edge (world y < 0, just above row 0's road)
+  // with real painted ground instead of a bare void: a low city/beach edge
+  // trim strip, a sidewalk flush against the road, and a line of palms --
+  // see the camera's own CAMERA_NORTH_MARGIN clamp (camera.js), which is
+  // what actually lets this strip scroll into view at all.
+  drawNorthBorder(ctx) {
+    const roadEdge = -ROAD_WIDTH / 2;
+    const sidewalkDepth = SIDEWALK_WIDTH * 2;
+    const sidewalkTop = roadEdge - sidewalkDepth;
+    const trimTop = -NORTH_BORDER_HEIGHT;
+
+    ctx.fillStyle = PALETTE.cityEdgeTrim;
+    ctx.fillRect(0, trimTop, CITY_WIDTH, sidewalkTop - trimTop);
+    ctx.fillStyle = PALETTE.cityEdgeTrimDark;
+    ctx.fillRect(0, trimTop, CITY_WIDTH, 3);
+
+    ctx.fillStyle = PALETTE.sidewalk;
+    ctx.fillRect(0, sidewalkTop, CITY_WIDTH, sidewalkDepth);
+    ctx.fillStyle = PALETTE.sidewalkLine;
+    ctx.fillRect(0, sidewalkTop, CITY_WIDTH, 2);
+
+    for (const p of this.northPalms) this.drawPalm(ctx, p.x, p.y, p.seed);
   }
 
   drawPalm(ctx, x, y, seed = 0) {
@@ -758,14 +906,16 @@ export class CityMap {
     ctx.restore();
   }
 
-  drawMinimap(ctx, player, vehicles, boats = []) {
+  // topInset reserves clear space above the minimap for the Wanted Level
+  // stars HUD, which shares the top-right corner.
+  drawMinimap(ctx, player, vehicles, boats = [], topInset = 0) {
     const maxW = 170;
     const maxH = 126;
     const scale = Math.min(maxW / WORLD_WIDTH, maxH / WORLD_HEIGHT);
     const size = { w: WORLD_WIDTH * scale, h: WORLD_HEIGHT * scale };
     const margin = 14;
     const ox = CANVAS_WIDTH - size.w - margin;
-    const oy = margin;
+    const oy = margin + topInset;
 
     ctx.save();
     ctx.fillStyle = 'rgba(10,8,22,0.75)';

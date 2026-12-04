@@ -11,6 +11,7 @@
 export const SHEET_PATHS = {
   jason: './assets/char_jason_sheet.png',
   lucia: './assets/char_lucia_sheet.png',
+  vcpdCop: './assets/char_vcpd_cop_sheet.png',
 };
 
 export const SPRITE_FRAMES = {
@@ -41,6 +42,26 @@ export const SPRITE_FRAMES = {
     pistol: { front: { x: 727, y: 1230, w: 86, h: 198 }, back: { x: 933, y: 1221, w: 86, h: 207 }, right: { x: 1095, y: 1242, w: 185, h: 186 }, left: { x: 1309, y: 1242, w: 183, h: 186 } },
     smg: { front: { x: 714, y: 1513, w: 114, h: 194 }, back: { x: 933, y: 1492, w: 89, h: 215 }, right: { x: 1095, y: 1519, w: 189, h: 187 }, left: { x: 1304, y: 1519, w: 188, h: 186 } },
     driving: { front: { x: 714, y: 1786, w: 106, h: 200 }, back: { x: 922, y: 1797, w: 104, h: 168 }, right: { x: 1110, y: 1816, w: 157, h: 168 }, left: { x: 1326, y: 1816, w: 155, h: 168 } },
+  },
+  // VCPD foot/motor officer -- same template grid as jason/lucia (IDLE / WALK
+  // SOUTH / WALK NORTH / WALK EAST+WEST / PISTOL / SMG / DRIVING / STATES
+  // rows), measured off the cleaned, alpha-transparent sheet. `knocked` is
+  // the states-row "falling over" frame (3rd of 4); `sprint` is the 1st
+  // (forward-running). `pistol`/`smg`/`driving` are pre-mapped here for
+  // Phase 3B (shooting) -- unused by the Phase 3A patrol/pursuit AI.
+  vcpdCop: {
+    sheetSize: { w: 1728, h: 2304 },
+    portrait: { x: 64, y: 74, w: 558, h: 510 },
+    idle: { front: { x: 714, y: 103, w: 105, h: 199 }, back: { x: 922, y: 106, w: 104, h: 196 }, right: { x: 1146, y: 106, w: 81, h: 196 }, left: { x: 1348, y: 106, w: 80, h: 196 } },
+    walkSouth: [{ x: 715, y: 383, w: 104, h: 201 }, { x: 922, y: 386, w: 103, h: 198 }, { x: 1127, y: 383, w: 109, h: 201 }, { x: 1336, y: 383, w: 110, h: 201 }],
+    walkNorth: [{ x: 715, y: 664, w: 104, h: 199 }, { x: 922, y: 664, w: 103, h: 199 }, { x: 1129, y: 664, w: 106, h: 199 }, { x: 1338, y: 664, w: 105, h: 199 }],
+    walkEast: [{ x: 722, y: 948, w: 102, h: 194 }, { x: 925, y: 951, w: 104, h: 192 }],
+    walkWest: [{ x: 1131, y: 950, w: 101, h: 193 }, { x: 1339, y: 948, w: 107, h: 195 }],
+    sprint: { x: 704, y: 2068, w: 122, h: 186 },
+    knocked: { x: 1100, y: 2087, w: 178, h: 149 },
+    pistol: { front: { x: 727, y: 1229, w: 81, h: 198 }, back: { x: 934, y: 1221, w: 84, h: 206 }, right: { x: 1120, y: 1234, w: 158, h: 193 }, left: { x: 1310, y: 1234, w: 156, h: 193 } },
+    smg: { front: { x: 714, y: 1512, w: 114, h: 194 }, back: { x: 934, y: 1493, w: 86, h: 213 }, right: { x: 1122, y: 1512, w: 161, h: 193 }, left: { x: 1304, y: 1512, w: 163, h: 193 } },
+    driving: { front: { x: 715, y: 1787, w: 105, h: 198 }, back: { x: 922, y: 1790, w: 103, h: 174 }, right: { x: 1111, y: 1808, w: 130, h: 175 }, left: { x: 1350, y: 1809, w: 130, h: 174 } },
   },
 };
 

@@ -8,6 +8,11 @@ import {
   TRAFFIC_RECYCLE_DIST, TRAFFIC_BRAKE_LOOKAHEAD, TRAFFIC_BRAKE_CONE_SPREAD, TRAFFIC_TURN_SLOWDOWN_DIST,
   TRAFFIC_INTERSECTION_HOLD_DIST, TRAFFIC_INTERSECTION_RADIUS,
   TRAFFIC_STUCK_SPEED, TRAFFIC_STUCK_TIME, TRAFFIC_STUCK_CREEP_FACTOR,
+  CRUISER_COUNT, CRUISER_STOP_DIST, CRUISER_CHASE_THROTTLE, CRUISER_SIREN_MIN_STARS,
+  CRUISER_DISABLED_TIME,
+  VEHICLE_DEFAULT_HP, CRASH_SPEED_THRESHOLD, CRASH_DAMAGE_SCALE, RESPRAY_COLORS,
+  ROADBLOCK_BODY_FRICTION, ROADBLOCK_RAM_IMPULSE_SCALE, ROADBLOCK_CRUISER_MASS, ROADBLOCK_RAM_SPIN_SCALE,
+  VEHICLE_SMOKE_HP_FRACTION, VEHICLE_BURN_HP_FRACTION, VEHICLE_BURN_DRAIN_TIME, VEHICLE_WRECK_EMBER_TIME,
 } from './constants.js';
 import { clamp, lerp, resolveCircleVsRects, drawGlow, smoothFollow, randRange, randChoice, dist, getAudioCtx } from './utils.js';
 
@@ -33,14 +38,94 @@ export class Vehicle {
     this.passenger = null;
     this.braking = false;
     this.headlightPulse = 0;
+
+    // Durability -- chipped away by hard crashes (see #update), cruiser/
+    // roadblock rams, bullets, and blast damage (all routed through
+    // #takeDamage); a Pay 'n' Spray respray is the only thing that fully
+    // restores it. Per-type default (75 standard / 110 Pickup+Van / 90 VCPD
+    // cruiser / 85 boat) -- see each def's own maxHp in constants.js,
+    // falling back to VEHICLE_DEFAULT_HP for anything that doesn't set one.
+    this.maxHp = def.maxHp ?? VEHICLE_DEFAULT_HP;
+    this.hp = this.maxHp;
+
+    // Progressive damage feedback + 8-bit explosion/wreck state -- ticked
+    // every frame by #updateDamageState (driven by game.js, which owns the
+    // actual explosion fx/blast-damage/camera-shake once it returns true).
+    // `smoking` (light gray hood smoke) kicks in first, well before
+    // `burning` (heavy dark smoke + flame + the fast HP burn-down).
+    this.smoking = false;
+    this.burning = false;
+    this.burnTimer = 0;
+    this.exploded = false;
+    this.wreckTimer = 0;
+    this.angularVelocity = 0;
   }
 
   get radius() {
     return Math.max(this.def.length, this.def.width) * 0.52;
   }
 
+  // Generic damage entry point -- bullets, a crash, a ram, blast damage,
+  // all funnel through here. Doesn't itself trigger burning/exploding
+  // (see #updateDamageState, ticked every frame regardless of whether a
+  // hit just landed, so a wreck already below the burn threshold keeps
+  // draining even between hits).
+  takeDamage(dmg) {
+    if (this.exploded) return;
+    this.hp = Math.max(0, this.hp - dmg);
+  }
+
+  // Per-frame damage-feedback/exploding tick. A light gray smoke wisp kicks
+  // in at VEHICLE_SMOKE_HP_FRACTION as an early warning; at the lower
+  // VEHICLE_BURN_HP_FRACTION it gives way to heavy dark smoke + flickering
+  // flame and the remaining HP bleeds out on its own over VEHICLE_BURN_
+  // DRAIN_TIME seconds -- a fast arcade burn-down, not a long grace window.
+  // Returns true the exact frame hp first reaches 0, so the caller (game.js)
+  // can spawn the explosion fx/blast damage/camera shake exactly once
+  // instead of every frame the wreck sits there afterward.
+  updateDamageState(dt) {
+    if (this.exploded) {
+      this.wreckTimer += dt;
+      return false;
+    }
+    if (this.hp <= 0) {
+      this.exploded = true;
+      this.wreckTimer = 0;
+      this.speed = 0;
+      this.vx = 0;
+      this.vy = 0;
+      this.angularVelocity = 0;
+      return true;
+    }
+    if (!this.smoking && this.hp <= this.maxHp * VEHICLE_SMOKE_HP_FRACTION) {
+      this.smoking = true;
+    }
+    if (!this.burning && this.hp <= this.maxHp * VEHICLE_BURN_HP_FRACTION) {
+      this.burning = true;
+      this.burnTimer = 0;
+    }
+    if (this.burning) {
+      this.burnTimer += dt;
+      const drainPerSec = (this.maxHp * VEHICLE_BURN_HP_FRACTION) / VEHICLE_BURN_DRAIN_TIME;
+      this.hp = Math.max(0, this.hp - drainPerSec * dt);
+    }
+    return false;
+  }
+
   update(dt, throttle, steer, buildingRects) {
     this.headlightPulse += dt;
+    // A charred wreck ignores throttle/steer/braking entirely and stays put
+    // until it despawns off-screen -- #updateDamageState already zeroed
+    // speed/vx/vy/angularVelocity the instant it exploded, this just keeps
+    // them there every frame after.
+    if (this.exploded || this.hp <= 0) {
+      this.speed = 0;
+      this.vx = 0;
+      this.vy = 0;
+      this.angularVelocity = 0;
+      this.braking = false;
+      return;
+    }
     if (!this.driver) {
       this.speed *= Math.max(0, 1 - dt * 3);
       this.vx *= Math.max(0, 1 - dt * 3);
@@ -89,7 +174,17 @@ export class Vehicle {
 
     this.x = clamp(this.x, this.radius, VEHICLE_MAX_X - this.radius);
     this.y = clamp(this.y, this.radius, CITY_HEIGHT - this.radius);
+
+    const preX = this.x;
+    const preY = this.y;
     resolveCircleVsRects(this, this.radius, buildingRects);
+    // A hard crash into a building at speed chips durability and scrubs
+    // speed -- only triggers on buildings the collision resolver actually
+    // had to push it out of, not everyday low-speed nudging.
+    if ((this.x !== preX || this.y !== preY) && Math.abs(this.speed) > CRASH_SPEED_THRESHOLD) {
+      this.takeDamage((Math.abs(this.speed) - CRASH_SPEED_THRESHOLD) * CRASH_DAMAGE_SCALE);
+      this.speed *= 0.5;
+    }
   }
 
   getSeatWorldPos(seat) {
@@ -103,6 +198,11 @@ export class Vehicle {
   }
 
   draw(ctx) {
+    if (this.exploded) {
+      this.drawWreck(ctx);
+      return;
+    }
+
     const { length, width, color, trim } = this.def;
     ctx.save();
     ctx.translate(this.x, this.y);
@@ -150,6 +250,113 @@ export class Vehicle {
     drawGlow(ctx, headWorldX - spreadX, headWorldY - spreadY, 46, 'rgba(255, 246, 200, 0.5)');
     if (this.braking) {
       drawGlow(ctx, this.x - Math.cos(this.angle) * (length / 2), this.y - Math.sin(this.angle) * (length / 2), 30, 'rgba(255, 60, 60, 0.45)');
+    }
+    // Heavy dark smoke + flame fully replaces the lighter pre-burn wisp
+    // once #updateDamageState promotes this vehicle past VEHICLE_BURN_
+    // HP_FRACTION -- never both at once.
+    if (this.burning) this.drawBurningFX(ctx);
+    else if (this.smoking) this.drawSmokeFX(ctx);
+  }
+
+  // Light gray hood-smoke wisp -- the first, purely cosmetic warning stage
+  // (VEHICLE_SMOKE_HP_FRACTION) before real burning/flame kicks in. Reuses
+  // headlightPulse as a free-running clock since burnTimer only starts once
+  // #updateDamageState promotes this vehicle to the heavier burning state.
+  drawSmokeFX(ctx) {
+    const { length } = this.def;
+    const hoodX = this.x + Math.cos(this.angle) * length * 0.38;
+    const hoodY = this.y + Math.sin(this.angle) * length * 0.38;
+
+    ctx.save();
+    for (let i = 0; i < 2; i++) {
+      const phase = this.headlightPulse * 0.9 + i * 1.1;
+      const rise = phase % 1.6;
+      const sx = hoodX + Math.sin(phase * 1.6) * 3;
+      const sy = hoodY - rise * 14;
+      const a = clamp(1 - rise / 1.6, 0, 1) * 0.22;
+      ctx.fillStyle = `rgba(190,190,196,${a})`;
+      ctx.beginPath();
+      ctx.arc(sx, sy, 3 + rise * 3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  // Rising dark smoke + a flickering 8-bit fire flame from the hood --
+  // the visual warning that this vehicle's about to blow (see
+  // #updateDamageState). Drawn in world space, outside the rotated
+  // save/restore block above, so the smoke puffs drift straight up
+  // regardless of which way the car's facing.
+  drawBurningFX(ctx) {
+    const { length } = this.def;
+    const hoodX = this.x + Math.cos(this.angle) * length * 0.38;
+    const hoodY = this.y + Math.sin(this.angle) * length * 0.38;
+
+    ctx.save();
+    for (let i = 0; i < 3; i++) {
+      const phase = this.burnTimer * 1.3 + i * 1.7;
+      const rise = phase % 1.4;
+      const sx = hoodX + Math.sin(phase * 2) * 4;
+      const sy = hoodY - rise * 18;
+      const a = clamp(1 - rise / 1.4, 0, 1) * 0.35;
+      ctx.fillStyle = `rgba(28,26,30,${a})`;
+      ctx.beginPath();
+      ctx.arc(sx, sy, 5 + rise * 6, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    const flick = Math.sin(this.burnTimer * 18) > 0;
+    ctx.fillStyle = flick ? '#ff7a1e' : '#ffcf4d';
+    ctx.beginPath();
+    ctx.moveTo(hoodX, hoodY - 10);
+    ctx.lineTo(hoodX - 4, hoodY);
+    ctx.lineTo(hoodX + 4, hoodY);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+
+    drawGlow(ctx, hoodX, hoodY - 4, 30, 'rgba(255, 140, 40, 0.4)');
+  }
+
+  // Darkened, charred husk left behind once hp hits 0 -- no headlights,
+  // no lightbar, no engine note, just a scorched silhouette with a few
+  // flickering embers that cool off over VEHICLE_WRECK_EMBER_TIME.
+  drawWreck(ctx) {
+    const { length, width } = this.def;
+    ctx.save();
+    ctx.translate(this.x, this.y);
+    ctx.rotate(this.angle);
+
+    ctx.fillStyle = 'rgba(0,0,0,0.35)';
+    ctx.beginPath();
+    ctx.ellipse(0, 1, length * 0.52, width * 0.46, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    const r = Math.min(width, 6);
+    ctx.fillStyle = '#201e22';
+    roundRect(ctx, -length / 2, -width / 2, length, width, r);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(10,9,11,0.7)';
+    ctx.fillRect(-length * 0.2, -width / 2, length * 0.4, width);
+    ctx.strokeStyle = 'rgba(0,0,0,0.5)';
+    ctx.lineWidth = 1;
+    roundRect(ctx, -length / 2, -width / 2, length, width, r);
+    ctx.stroke();
+    ctx.restore();
+
+    const emberLife = clamp(1 - this.wreckTimer / VEHICLE_WRECK_EMBER_TIME, 0, 1);
+    if (emberLife > 0.01) {
+      for (let i = 0; i < 3; i++) {
+        const a = this.x * 0.3 + this.y * 0.7 + i * 2.1;
+        const flick = 0.4 + Math.sin(this.wreckTimer * 9 + i * 2) * 0.3;
+        drawGlow(
+          ctx,
+          this.x + Math.cos(a) * length * 0.2,
+          this.y + Math.sin(a) * width * 0.3,
+          18 * emberLife,
+          `rgba(255, 120, 40, ${0.3 * flick * emberLife})`
+        );
+      }
     }
   }
 
@@ -238,6 +445,17 @@ export class Boat extends Vehicle {
   // trailing a fading wake while underway.
   update(dt, throttle, steer, pierRects) {
     this.headlightPulse += dt;
+    // A wrecked boat ignores throttle/steer entirely and drifts to a dead
+    // stop -- same immobilized-wreck contract as the base Vehicle#update.
+    if (this.exploded || this.hp <= 0) {
+      this.speed = 0;
+      this.vx = 0;
+      this.vy = 0;
+      this.angularVelocity = 0;
+      this.braking = false;
+      this.ageWake(dt);
+      return;
+    }
     if (!this.driver) {
       this.speed *= Math.max(0, 1 - dt * 2);
       this.vx *= Math.max(0, 1 - dt * 2);
@@ -414,6 +632,16 @@ export class TrafficCar extends Vehicle {
   // hasn't been abandoned mid-hijack.
   driveAI(dt, obstacles, trafficPeers, buildingRects) {
     this.headlightPulse += dt;
+    // A wrecked traffic car ignores its own AI entirely instead of
+    // continuing to navigate the road graph as a charred husk.
+    if (this.exploded || this.hp <= 0) {
+      this.speed = 0;
+      this.vx = 0;
+      this.vy = 0;
+      this.angularVelocity = 0;
+      this.braking = false;
+      return;
+    }
     const { dirX, dirY, segLen, offX, offY } = this.syncToPath(false);
     this.offsetX = smoothFollow(this.offsetX, offX, dt, 6);
     this.offsetY = smoothFollow(this.offsetY, offY, dt, 6);
@@ -522,6 +750,353 @@ export class TrafficCar extends Vehicle {
   }
 }
 
+// ---------------------------------------------------------------------
+// VCPD police cruisers -- patrol the same road graph as civilian traffic
+// (TrafficCar#driveAI, inherited unchanged) until game.js reports a live
+// Wanted Level and the player falls inside this cruiser's detection
+// radius, at which point it breaks off the graph entirely and drives
+// straight at them with real arcade physics (Vehicle#update) instead of
+// lane-following -- a 1-star "moderate follow, park up" or a 2-5 star
+// "floor it and ram" depending on starLevel.
+// ---------------------------------------------------------------------
+export const CruiserState = Object.freeze({
+  PATROL: 'patrol',
+  PURSUIT: 'pursuit',
+  PARKED: 'parked',
+  DISABLED: 'disabled',
+});
+
+export class PoliceCruiser extends TrafficCar {
+  constructor(def, fromNode, toNode, travel) {
+    super(def, fromNode, toNode, travel);
+    this.cruiserState = CruiserState.PATROL;
+    this.sirenPhase = Math.random() * Math.PI * 2;
+    this.dismounted = false;
+    this.ramCooldown = 0;
+    this.disabledTimer = 0;
+  }
+
+  // Bullet damage from the player/companion's drive-by fire, or the fast
+  // burn-down drain once #updateDamageState has pushed this cruiser into
+  // the heavy-burning state -- enough of either pulls it out of the chase
+  // entirely for a while instead of it soaking fire forever. Overrides the
+  // base Vehicle#takeDamage: this is "disabled, then recalled fresh as a
+  // reinforcement" rather than a lingering wreck that respawns off-screen
+  // like an ordinary vehicle -- keeps the Wanted System's bounded cruiser
+  // pool intact. Still marks `exploded` on the way down purely for the
+  // charred-wreck look (Vehicle#draw) while it sits there disabled; returns
+  // true the exact call that brings it down, so game.js knows to play the
+  // explosion fx/blast damage/camera shake exactly once.
+  takeDamage(dmg) {
+    if (this.cruiserState === CruiserState.DISABLED) return false;
+    this.hp = Math.max(0, this.hp - dmg);
+    if (this.hp <= 0) {
+      this.cruiserState = CruiserState.DISABLED;
+      this.disabledTimer = CRUISER_DISABLED_TIME;
+      this.speed = 0;
+      this.vx = 0;
+      this.vy = 0;
+      this.braking = true;
+      this.exploded = true;
+      return true;
+    }
+    return false;
+  }
+
+  // Progressive smoke/fire tick, mirroring Vehicle#updateDamageState's
+  // thresholds/timing -- but a disabled cruiser is pulled from the fight
+  // (see #takeDamage) rather than left sitting as a wreck, so this never
+  // runs once CruiserState.DISABLED. Returns true the instant the burn-
+  // down drain itself finishes the cruiser off, same "just detonated"
+  // signal #takeDamage gives a direct killing shot.
+  updateDamageState(dt) {
+    if (this.cruiserState === CruiserState.DISABLED) return false;
+    if (!this.smoking && this.hp <= this.maxHp * VEHICLE_SMOKE_HP_FRACTION) {
+      this.smoking = true;
+    }
+    if (!this.burning && this.hp <= this.maxHp * VEHICLE_BURN_HP_FRACTION) {
+      this.burning = true;
+      this.burnTimer = 0;
+    }
+    if (!this.burning) return false;
+    this.burnTimer += dt;
+    const drainPerSec = (this.maxHp * VEHICLE_BURN_HP_FRACTION) / VEHICLE_BURN_DRAIN_TIME;
+    return this.takeDamage(drainPerSec * dt);
+  }
+
+  // obstacles/trafficPeers/buildingRects: same shared collections game.js
+  // builds each frame for ordinary traffic (so cruisers still brake for
+  // peds/cars and respect intersections while on PATROL). playerPos is the
+  // live point to close in on; detectRadius is 0 while the Wanted Level is
+  // clear, which keeps every cruiser on its normal patrol loop.
+  updateCruiser(dt, obstacles, trafficPeers, buildingRects, playerPos, detectRadius, starLevel) {
+    this.sirenPhase += dt * 9;
+    if (this.ramCooldown > 0) this.ramCooldown -= dt;
+
+    if (this.cruiserState === CruiserState.DISABLED) {
+      this.disabledTimer -= dt;
+      if (this.disabledTimer <= 0) recallCruiserAsReinforcement(this, { x: this.x, y: this.y });
+      return;
+    }
+
+    const d = dist(this.x, this.y, playerPos.x, playerPos.y);
+    const inRange = detectRadius > 0 && d <= detectRadius;
+
+    if (!inRange) {
+      if (this.cruiserState !== CruiserState.PATROL) {
+        this.cruiserState = CruiserState.PATROL;
+        this.dismounted = false;
+        this.syncToPath(true);
+      }
+      this.driveAI(dt, obstacles, trafficPeers, buildingRects);
+      return;
+    }
+
+    // 1 star: follow in and stop short to let an officer out on foot
+    // (game.js spawns/recalls the actual foot-chase cop). 2-5 stars: never
+    // park -- floor it the whole way, which reads as ramming/blocking.
+    if (starLevel <= 1 && d < CRUISER_STOP_DIST) {
+      this.cruiserState = CruiserState.PARKED;
+      this.dismounted = true;
+      const decay = Math.max(0, 1 - dt * 4);
+      this.speed *= decay;
+      this.vx *= decay;
+      this.vy *= decay;
+      resolveCircleVsRects(this, this.radius, buildingRects);
+      return;
+    }
+
+    this.cruiserState = CruiserState.PURSUIT;
+    this.starLevel = starLevel;
+    const desiredAngle = Math.atan2(playerPos.y - this.y, playerPos.x - this.x);
+    let diff = ((desiredAngle - this.angle + Math.PI) % (Math.PI * 2)) - Math.PI;
+    if (diff < -Math.PI) diff += Math.PI * 2;
+    const steer = clamp(diff / (this.def.turnRate * 0.35), -1, 1);
+    const throttle = CRUISER_CHASE_THROTTLE[starLevel] ?? 1;
+
+    // Bypasses TrafficCar's road-graph lane following entirely -- straight
+    // arcade driving at the player, same physics the player's own car uses.
+    Vehicle.prototype.update.call(this, dt, throttle, steer, buildingRects);
+  }
+
+  draw(ctx) {
+    super.draw(ctx);
+    // Flashing lightbar + additive glow only kicks in at 2+ stars, per the
+    // escalation spec -- a 1-star cruiser just follows/parks on headlights.
+    if (this.cruiserState === CruiserState.PURSUIT && this.starLevel >= CRUISER_SIREN_MIN_STARS) {
+      this.drawLightbar(ctx);
+    }
+  }
+
+  drawLightbar(ctx) {
+    drawPulsingLightbar(ctx, this.x, this.y, this.sirenPhase);
+  }
+}
+
+// Flashing red/blue emergency-lightbar dot + additive glow, shared by any
+// pursuing cruiser (PoliceCruiser) and any parked roadblock cruiser
+// (RoadblockCruiser) alike.
+function drawPulsingLightbar(ctx, x, y, sirenPhase) {
+  const blinkOn = Math.sin(sirenPhase) > 0;
+  const color = blinkOn ? 'rgba(255,40,40,0.95)' : 'rgba(50,120,255,0.95)';
+  const glow = blinkOn ? 'rgba(255,40,40,0.5)' : 'rgba(50,120,255,0.5)';
+  ctx.save();
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.arc(x, y, 2.6, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+  drawGlow(ctx, x, y, 52, glow);
+}
+
+export function createPoliceCruisers() {
+  const cruisers = [];
+  for (let i = 0; i < CRUISER_COUNT; i++) {
+    const fromNode = randomNode();
+    const toNode = randChoice(nodeNeighbors(fromNode));
+    const segLen = Math.hypot(
+      (toNode.col - fromNode.col) * BLOCK_SIZE,
+      (toNode.row - fromNode.row) * BLOCK_SIZE
+    );
+    cruisers.push(new PoliceCruiser(getTypeDef('policeCruiser'), fromNode, toNode, randRange(0, segLen)));
+  }
+  return cruisers;
+}
+
+// Reinforcement call-in: repositions an idle (patrolling) cruiser onto a
+// fresh road edge near the player -- off-camera, but close enough that its
+// very next PURSUIT check immediately picks the chase back up -- instead of
+// growing the pool as Wanted Levels rise.
+export function recallCruiserAsReinforcement(cruiser, playerPos) {
+  const baseCol = clamp(Math.round(playerPos.x / BLOCK_SIZE), 0, GRID_COLS);
+  const baseRow = clamp(Math.round(playerPos.y / BLOCK_SIZE), 0, GRID_ROWS);
+  const angle = Math.random() * Math.PI * 2;
+  const fromNode = {
+    col: clamp(baseCol + Math.round(Math.cos(angle) * 2), 0, GRID_COLS),
+    row: clamp(baseRow + Math.round(Math.sin(angle) * 2), 0, GRID_ROWS),
+  };
+  const neighbors = nodeNeighbors(fromNode);
+  const toNode = neighbors.length ? randChoice(neighbors) : fromNode;
+  const segLen = Math.hypot(
+    (toNode.col - fromNode.col) * BLOCK_SIZE,
+    (toNode.row - fromNode.row) * BLOCK_SIZE
+  ) || 1;
+  cruiser.fromNode = fromNode;
+  cruiser.toNode = toNode;
+  cruiser.travel = randRange(0, segLen);
+  cruiser.speed = 0;
+  cruiser.vx = 0;
+  cruiser.vy = 0;
+  cruiser.braking = false;
+  cruiser.cruiserState = CruiserState.PATROL;
+  cruiser.dismounted = false;
+  cruiser.ramCooldown = 0;
+  cruiser.hp = cruiser.maxHp;
+  cruiser.disabledTimer = 0;
+  cruiser.smoking = false;
+  cruiser.burning = false;
+  cruiser.burnTimer = 0;
+  cruiser.exploded = false;
+  cruiser.wreckTimer = 0;
+  cruiser.syncToPath(true);
+}
+
+// ---------------------------------------------------------------------
+// 4-Star VCPD Roadblocks -- parked cruisers + barricades thrown across the
+// road ahead of a fleeing player. Unlike every other parked vehicle in the
+// game (which never needs to move, so Vehicle#update's no-driver branch
+// just decays speed and returns), these are dynamic bodies: a ram shoves
+// and spins them aside via #applyRamImpulse instead of behaving like a
+// static building wall.
+// ---------------------------------------------------------------------
+export class RoadblockCruiser extends Vehicle {
+  constructor(def, x, y, angle) {
+    super(def, x, y, angle);
+    this.sirenPhase = Math.random() * Math.PI * 2;
+  }
+
+  update(dt, buildingRects) {
+    this.headlightPulse += dt;
+    // A wrecked roadblock cruiser stays put -- no more siren/friction
+    // movement, just the charred husk from Vehicle#draw.
+    if (this.exploded || this.hp <= 0) {
+      this.speed = 0;
+      this.vx = 0;
+      this.vy = 0;
+      this.angularVelocity = 0;
+      this.braking = false;
+      return;
+    }
+    this.sirenPhase += dt * 9;
+    const decay = Math.max(0, 1 - dt * ROADBLOCK_BODY_FRICTION);
+    this.speed *= decay;
+    this.vx *= decay;
+    this.vy *= decay;
+    this.angularVelocity = (this.angularVelocity || 0) * decay;
+    this.braking = false;
+
+    this.x += this.vx * dt;
+    this.y += this.vy * dt;
+    this.angle += this.angularVelocity * dt;
+
+    this.x = clamp(this.x, this.radius, VEHICLE_MAX_X - this.radius);
+    this.y = clamp(this.y, this.radius, CITY_HEIGHT - this.radius);
+    resolveCircleVsRects(this, this.radius, buildingRects);
+  }
+
+  // A ram's impulse: shoves this cruiser away from the hit along (dirX,
+  // dirY) and kicks off a visible spin, scaled by impact speed and this
+  // cruiser's own mass -- a stiffer shove than a feather-light barricade,
+  // but still never a dead stop for whoever hit it.
+  applyRamImpulse(dirX, dirY, speed) {
+    const push = (speed * ROADBLOCK_RAM_IMPULSE_SCALE) / ROADBLOCK_CRUISER_MASS;
+    this.vx += dirX * push;
+    this.vy += dirY * push;
+    this.speed = Math.hypot(this.vx, this.vy);
+    this.angularVelocity = (this.angularVelocity || 0) + (Math.random() < 0.5 ? -1 : 1) * speed * ROADBLOCK_RAM_SPIN_SCALE;
+  }
+
+  draw(ctx) {
+    super.draw(ctx);
+    // A wrecked cruiser's emergency lights are dead along with everything
+    // else -- base Vehicle#draw already swapped to the charred-wreck
+    // silhouette above, so just skip the (otherwise still-flashing) bar.
+    if (!this.exploded) drawPulsingLightbar(ctx, this.x, this.y, this.sirenPhase);
+  }
+}
+
+const BARRICADE_RADIUS = 13;
+
+// Pixel-art orange/white sawhorse barricade flanking the roadblock
+// cruisers -- a far lighter dynamic body than a cruiser, so it gets
+// shoved aside (and can tumble) by almost any hit.
+export class RoadblockBarricade {
+  constructor(x, y, angle) {
+    this.x = x;
+    this.y = y;
+    this.angle = angle;
+    this.vx = 0;
+    this.vy = 0;
+    this.angularVelocity = 0;
+    this.knocked = false;
+  }
+
+  get radius() {
+    return BARRICADE_RADIUS;
+  }
+
+  update(dt) {
+    const decay = Math.max(0, 1 - dt * ROADBLOCK_BODY_FRICTION);
+    this.vx *= decay;
+    this.vy *= decay;
+    this.angularVelocity *= decay;
+    this.x += this.vx * dt;
+    this.y += this.vy * dt;
+    this.angle += this.angularVelocity * dt;
+  }
+
+  applyRamImpulse(dirX, dirY, speed) {
+    this.knocked = true;
+    const push = Math.max(speed * 0.9, 40);
+    this.vx += dirX * push;
+    this.vy += dirY * push;
+    this.angularVelocity += (Math.random() < 0.5 ? -1 : 1) * speed * 0.012;
+  }
+
+  draw(ctx) {
+    ctx.save();
+    ctx.translate(this.x, this.y);
+    ctx.rotate(this.angle);
+
+    ctx.fillStyle = 'rgba(0,0,0,0.3)';
+    ctx.beginPath();
+    ctx.ellipse(0, 7, 13, 4, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Two A-frame legs plus a horizontal diagonal-striped crossbar -- the
+    // classic sawhorse "POLICE LINE" barricade silhouette.
+    ctx.strokeStyle = '#2a2a33';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(-11, 8); ctx.lineTo(-4, -6);
+    ctx.moveTo(11, 8); ctx.lineTo(4, -6);
+    ctx.stroke();
+
+    const barW = 24;
+    const barH = 7;
+    ctx.fillStyle = '#1a1a22';
+    ctx.fillRect(-barW / 2 - 1, -barH / 2 - 7, barW + 2, barH + 2);
+    const stripes = 5;
+    for (let i = 0; i < stripes; i++) {
+      ctx.fillStyle = i % 2 === 0 ? '#ff8a1e' : '#f0ede0';
+      const sx = -barW / 2 + (i * barW) / stripes;
+      ctx.fillRect(sx, -barH / 2 - 6, barW / stripes, barH);
+    }
+
+    ctx.restore();
+  }
+}
+
 // Builds the initial roaming traffic pool, scattered across random edges of
 // the grid with randomized progress so they aren't all bunched at intersections.
 export function createTraffic() {
@@ -574,6 +1149,13 @@ export function respawnTrafficCar(car, playerPos) {
   car.locked = car.def.locked;
   car.driver = null;
   car.passenger = null;
+  car.maxHp = car.def.maxHp ?? VEHICLE_DEFAULT_HP;
+  car.hp = car.maxHp;
+  car.smoking = false;
+  car.burning = false;
+  car.burnTimer = 0;
+  car.exploded = false;
+  car.wreckTimer = 0;
   car.syncToPath(true);
 }
 
@@ -637,8 +1219,33 @@ function roundRect(ctx, x, y, w, h, r) {
   ctx.closePath();
 }
 
+// Pay 'n' Spray: repaints the vehicle a fresh color/trim pair (never the
+// one it's already wearing) and restores full durability. `def` is shared
+// by every instance of that vehicle type (TrafficCar pool included), so
+// this clones it rather than mutating the shared VEHICLE_TYPES entry --
+// otherwise every sedan in the city would repaint along with this one.
+export function resprayVehicle(vehicle) {
+  const choices = RESPRAY_COLORS.filter((p) => p.color !== vehicle.def.color);
+  const paint = randChoice(choices.length ? choices : RESPRAY_COLORS);
+  vehicle.def = { ...vehicle.def, color: paint.color, trim: paint.trim };
+  vehicle.hp = vehicle.maxHp;
+  vehicle.smoking = false;
+  vehicle.burning = false;
+  vehicle.burnTimer = 0;
+  vehicle.exploded = false;
+  vehicle.wreckTimer = 0;
+}
+
+// Each story vehicle remembers its own original spawn point/heading so a
+// wrecked one can be reset back to it once its charred husk drifts
+// off-screen (see game.js#respawnStoryVehicle) -- there's no recycling
+// pool for this fixed handful of cars the way there is for civilian traffic.
 export function createVehicles() {
-  return VEHICLE_SPAWNS.map((s) => new Vehicle(getTypeDef(s.type), s.x, s.y, s.angle));
+  return VEHICLE_SPAWNS.map((s) => {
+    const v = new Vehicle(getTypeDef(s.type), s.x, s.y, s.angle);
+    v.spawn = { x: s.x, y: s.y, angle: s.angle };
+    return v;
+  });
 }
 
 export function createBoats() {
