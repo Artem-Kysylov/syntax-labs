@@ -49,7 +49,16 @@ export class Vehicle {
       return;
     }
 
-    const { accel, maxSpeed, turnRate, grip } = this.def;
+    // A driver's profile (e.g. Jason's wheelman perk) can boost top speed/
+    // accel and tighten grip on land vehicles -- defaults keep every other
+    // driver (Lucia, a hijacked civilian, etc.) at the vehicle's own stats.
+    const driverDef = this.driver.def || {};
+    const speedMult = driverDef.vehicleSpeedMultiplier ?? 1;
+    const gripBonus = driverDef.vehicleGripBonus ?? 0;
+    const accel = this.def.accel * speedMult;
+    const maxSpeed = this.def.maxSpeed * speedMult;
+    const turnRate = this.def.turnRate;
+    const grip = clamp(this.def.grip + gripBonus, 0, 0.99);
     this.braking = throttle < -0.1 && this.speed > 5;
 
     if (throttle !== 0) {

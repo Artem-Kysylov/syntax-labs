@@ -30,9 +30,16 @@ function playMissThud() {
 }
 
 export class KeyClonerGame {
-  constructor(vehicleName) {
+  constructor(vehicleName, hacker = null) {
     this.vehicleName = vehicleName;
-    this.timeRemaining = KEY_CLONER_TIME_LIMIT;
+    // Jason's tech perk widens every green zone and adds flat time -- other
+    // drivers (Lucia, a passed-in null) get the base, unmodified rules.
+    const def = hacker && hacker.def ? hacker.def : {};
+    const zoneMult = def.keyClonerZoneMultiplier ?? 1;
+    const timeBonus = def.keyClonerTimeBonus ?? 0;
+    this.zoneWidth = KEY_CLONER_ZONE_WIDTH * zoneMult;
+    this.timeLimit = KEY_CLONER_TIME_LIMIT + timeBonus;
+    this.timeRemaining = this.timeLimit;
     this.finished = false;
     this.success = false;
     this.activeIndex = 0;
@@ -105,14 +112,14 @@ export class KeyClonerGame {
     // sees that their input was registered -- independent of whether it landed.
     bar.pressFlash = 0.12;
 
-    const dMin = bar.zoneCenter - KEY_CLONER_ZONE_WIDTH / 2;
-    const dMax = bar.zoneCenter + KEY_CLONER_ZONE_WIDTH / 2;
+    const dMin = bar.zoneCenter - this.zoneWidth / 2;
+    const dMax = bar.zoneCenter + this.zoneWidth / 2;
 
     if (bar.pos >= dMin && bar.pos <= dMax) {
       bar.solved = true;
       bar.flashTimer = 0.35;
       playBeep(420 + this.activeIndex * 110);
-      this.timeRemaining = Math.min(KEY_CLONER_TIME_LIMIT, this.timeRemaining + KEY_CLONER_SOLVE_BONUS);
+      this.timeRemaining = Math.min(this.timeLimit, this.timeRemaining + KEY_CLONER_SOLVE_BONUS);
       this.activeIndex += 1;
       if (this.activeIndex >= this.bars.length) {
         this.finish(true);
@@ -202,8 +209,8 @@ export class KeyClonerGame {
         ctx.strokeRect(barX - 2, y - 2, barW + 4, barH + 4);
       }
 
-      const zoneX = barX + (bar.zoneCenter - KEY_CLONER_ZONE_WIDTH / 2) * barW;
-      const zoneW = KEY_CLONER_ZONE_WIDTH * barW;
+      const zoneX = barX + (bar.zoneCenter - this.zoneWidth / 2) * barW;
+      const zoneW = this.zoneWidth * barW;
 
       if (isDone) {
         ctx.fillStyle = bar.flashTimer > 0
@@ -243,7 +250,7 @@ export class KeyClonerGame {
     ctx.textAlign = 'center';
     ctx.fillText(`INPUT: ${this.lastCode || '--'}`, CANVAS_WIDTH / 2, py + panelH - 42);
 
-    const timeFrac = clamp(this.timeRemaining / KEY_CLONER_TIME_LIMIT, 0, 1);
+    const timeFrac = clamp(this.timeRemaining / this.timeLimit, 0, 1);
     const ty = py + panelH - 34;
     ctx.strokeStyle = 'rgba(255,255,255,0.4)';
     ctx.strokeRect(barX, ty, barW, 10);

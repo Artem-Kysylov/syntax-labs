@@ -6,8 +6,22 @@ import {
   PED_RADIUS, PED_COUNT, PED_WALK_SPEED, PED_SPRINT_SPEED, PED_PANIC_DURATION, PED_OUTFITS, PED_CROSSING_CHANCE,
 } from './constants.js';
 import { dist, resolveCircleVsRects, clampToShore, randRange, randChoice, clamp } from './utils.js';
+import { SPRITE_FRAMES, drawSpriteFrame, isSheetReady } from './sprites.js';
 
 export const CHAR_RADIUS = 9;
+
+// On-screen height (world px) a sprite frame is scaled to -- width follows
+// from each frame's own aspect ratio so poses with wider silhouettes (a
+// driving lean, a ragdoll sprint) don't get squashed to a fixed box.
+const SPRITE_DRAW_HEIGHT = 32;
+
+// Buckets a facing vector into one of the four cardinal sprite directions.
+function pickDirection(facing) {
+  if (Math.abs(facing.y) >= Math.abs(facing.x)) {
+    return facing.y >= 0 ? 'south' : 'north';
+  }
+  return facing.x >= 0 ? 'east' : 'west';
+}
 
 const AVOID_PROBE_DIST = 30;
 const AVOID_PAD = CHAR_RADIUS + 4;
@@ -58,6 +72,12 @@ export class Character {
     this.seat = null;
     this.vehicleTarget = null;
     this.boardSeat = null;
+    // Gameplay profile -- defaults keep non-roster characters (pedestrians,
+    // bailed-out drivers) at the original neutral values.
+    this.moveSpeedMultiplier = def.moveSpeedMultiplier ?? 1;
+    this.combatMultiplier = def.combatMultiplier ?? 1;
+    this.maxHP = def.maxHP ?? 100;
+    this.hp = this.maxHP;
   }
 
   updateOnFoot(dt, dirX, dirY, sprint, buildingRects, pierRects = []) {
@@ -68,7 +88,7 @@ export class Character {
       const nx = dirX / len;
       const ny = dirY / len;
       this.facing = { x: nx, y: ny };
-      const speed = this.sprinting ? SPRINT_SPEED : WALK_SPEED;
+      const speed = (this.sprinting ? SPRINT_SPEED : WALK_SPEED) * this.moveSpeedMultiplier;
       this.x += nx * speed * dt;
       this.y += ny * speed * dt;
     }
@@ -109,6 +129,7 @@ export class Character {
       if (d > COMPANION_RUBBERBAND_DIST) speed = SPRINT_SPEED * 2.2;
       else if (d > COMPANION_CATCHUP_DIST) speed = SPRINT_SPEED;
       else speed = WALK_SPEED;
+      speed *= this.moveSpeedMultiplier;
 
       const step = Math.min(d, speed * dt);
       this.x += nx * step;
@@ -175,7 +196,59 @@ export class Character {
     this.boardSeat = null;
   }
 
+  // Picks the sprite-sheet frame for this instant (idle/walk/sprint x
+  // facing direction) -- null if this character has no sheet (pedestrians)
+  // or it hasn't finished loading yet, so the caller can fall back.
+  pickSpriteFrame() {
+    const frameSet = SPRITE_FRAMES[this.id];
+    if (!frameSet || !isSheetReady(this.id)) return null;
+    const dir = pickDirection(this.facing);
+    if (!this.moving) {
+      return { frame: { south: frameSet.idle.front, north: frameSet.idle.back, east: frameSet.idle.right, west: frameSet.idle.left }[dir], flip: false };
+    }
+    if (this.sprinting) {
+      return { frame: frameSet.sprint, flip: dir === 'west' };
+    }
+    const cycle = { south: frameSet.walkSouth, north: frameSet.walkNorth, east: frameSet.walkEast, west: frameSet.walkWest }[dir];
+    const idx = Math.floor(this.animTimer) % cycle.length;
+    return { frame: cycle[idx], flip: false };
+  }
+
+  drawSprite(ctx, isActive) {
+    const picked = this.pickSpriteFrame();
+    if (!picked || !picked.frame) return false;
+    const { frame, flip } = picked;
+    const drawH = SPRITE_DRAW_HEIGHT;
+    const drawW = drawH * (frame.w / frame.h);
+
+    ctx.save();
+    ctx.translate(this.x, this.y);
+    ctx.imageSmoothingEnabled = false;
+
+    ctx.fillStyle = 'rgba(0,0,0,0.35)';
+    ctx.beginPath();
+    ctx.ellipse(0, 7, 8, 3.2, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    if (flip) ctx.scale(-1, 1);
+    const drawn = drawSpriteFrame(ctx, this.id, frame, -drawW / 2, -drawH + 5, drawW, drawH);
+    if (flip) ctx.scale(-1, 1); // undo so anything drawn after (the ring) isn't mirrored
+
+    if (isActive) {
+      ctx.strokeStyle = '#00eaff';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(0, -4, 15, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    ctx.restore();
+    return drawn;
+  }
+
   draw(ctx, isActive) {
+    if (this.drawSprite(ctx, isActive)) return;
+
     const bob = this.moving ? Math.abs(Math.sin(this.animTimer)) * 2 : 0;
     ctx.save();
     ctx.translate(this.x, this.y);

@@ -170,7 +170,7 @@ export class Game {
           if (nearVehicle.isTraffic && !nearVehicle.bailedOut) this.hijackTrafficCar(nearVehicle);
           if (nearVehicle.locked) {
             this.input.reset();
-            this.minigame = new KeyClonerGame(nearVehicle.def.name);
+            this.minigame = new KeyClonerGame(nearVehicle.def.name, active);
             this.minigame.attach();
             this.minigameVehicle = nearVehicle;
             this.state = SceneState.KEY_CLONER;

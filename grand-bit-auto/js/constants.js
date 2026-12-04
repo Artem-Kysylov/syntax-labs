@@ -146,24 +146,47 @@ export const LANDMARKS = [
 ];
 
 // ---------------------------------------------------------------------
-// Characters
+// Characters -- render fallback colors (used until the sprite sheet loads,
+// and by anything that still draws procedurally, like pedestrians) plus the
+// full gameplay profile: stat pips, perk callouts, and the real multipliers
+// characters.js / vehicles.js / minigame.js apply for each driver.
 // ---------------------------------------------------------------------
 export const CHARACTERS = {
   jason: {
     id: 'jason',
     name: 'JASON',
+    tagline: 'WHEELMAN & TECH',
     skin: '#e3a373',
     hair: '#2b2118',
     shirt: '#2f7dd6',
     pants: '#2b3a52',
+    stats: { DRIVING: 5, HACKING: 5, SPEED: 3, COMBAT: 3 },
+    perks: ['+15% Vehicle Speed & Grip', '+35% Key Cloner Zone & +3s Timer'],
+    maxHP: 100,
+    moveSpeedMultiplier: 1.0,
+    combatMultiplier: 1.0,
+    vehicleSpeedMultiplier: 1.15,
+    vehicleGripBonus: 0.05,
+    keyClonerZoneMultiplier: 1.35,
+    keyClonerTimeBonus: 3.0,
   },
   lucia: {
     id: 'lucia',
     name: 'LUCIA',
+    tagline: 'SPRINTER & BRAWLER',
     skin: '#e8b48c',
     hair: '#ffd84d',
     shirt: '#ff4fb0',
     pants: '#3a2142',
+    stats: { DRIVING: 3, HACKING: 3, SPEED: 5, COMBAT: 5 },
+    perks: ['+20% Foot & Sprint Speed', '125 Max HP & +25% Fire Rate'],
+    maxHP: 125,
+    moveSpeedMultiplier: 1.20,
+    combatMultiplier: 1.25,
+    vehicleSpeedMultiplier: 1.0,
+    vehicleGripBonus: 0,
+    keyClonerZoneMultiplier: 1.0,
+    keyClonerTimeBonus: 0,
   },
 };
 
