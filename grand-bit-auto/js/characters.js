@@ -1214,6 +1214,15 @@ export class Alligator extends Character {
     this.y = clamp(this.y, this.zone.minY, this.zone.maxY);
   }
 
+  // True once this gator has actually locked onto `human` and is lunging
+  // for them (not just basking/patrolling nearby) -- used by Game to fire
+  // the "NORMAL DAY IN VICE CITY" LIVE stream (js/livestream.js) on a real
+  // alligator chase, not merely a gator sunning itself near the player.
+  isChasing(human) {
+    if (this.state !== GatorState.LUNGE) return false;
+    return dist(this.x, this.y, human.x, human.y) <= GATOR_AGGRO_RADIUS;
+  }
+
   // Ignores armor (gators don't care) -- goes DOWNED (sinks out of the
   // fight) for GATOR_RESPAWN_TIME, then resurfaces elsewhere in its zone.
   takeDamage(dmg) {

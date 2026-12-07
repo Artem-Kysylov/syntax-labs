@@ -5,6 +5,10 @@ import {
   TRAFFIC_HIJACK_MAX_SPEED, TRAFFIC_RECYCLE_DIST, HONK_RADIUS, PED_SCARE_RADIUS, PED_SCARE_SPEED, PED_BUMP_SPEED,
   WANTED_MAX_STARS, WANTED_CLEAR_TIME, WANTED_STAR_COOLDOWN, CRIME_WITNESS_RADIUS,
   COP_DETECT_RADIUS, COP_ARREST_HOLD_TIME, CRUISER_DETECT_RADIUS, CRUISER_RAM_COOLDOWN,
+  CRUISER_SIREN_MIN_STARS, SIREN_AUDIBLE_RANGE, CRUISER_ENGAGE_DIST, CRUISER_REBOARD_DIST,
+  CRUISER_CREW_MIN, CRUISER_CREW_MAX, CRUISER_DOOR_OFFSET,
+  VEHICLE_COLLISION_BOUNCE, VEHICLE_COLLISION_DAMP, VEHICLE_COLLISION_DAMAGE_THRESHOLD,
+  VEHICLE_COLLISION_DAMAGE_SCALE, VEHICLE_COLLISION_FX_COOLDOWN,
   BUSTED_OVERLAY_TIME, WASTED_OVERLAY_TIME, RAM_DAMAGE_SPEED_THRESHOLD, RAM_DAMAGE_SCALE,
   WEAPONS, BULLET_SPEED_DEFAULT, BULLET_LIFETIME, BULLET_RADIUS, IMPACT_SPARK_LIFETIME, AIM_OVERRIDE_HOLD_TIME,
   SHOOT_WITNESS_RADIUS, COP_HIT_MIN_STARS, COP_DOWN_MIN_STARS, SMG_BURST_COUNT, SMG_BURST_PAUSE, DRIVE_BY_RANGE,
@@ -30,17 +34,32 @@ import { Camera } from './camera.js';
 import { CityMap } from './map.js';
 import {
   createCharacters, computeCompanionTarget, createPedestrians, createBailoutPedestrian, Pedestrian, CHAR_RADIUS,
-  createVCPDCops, recallCopAsReinforcement, CopState, RoadblockCop,
+  createVCPDCops, recallCopAsReinforcement, CopState, RoadblockCop, VCPDCop,
   createAlligators, Alligator, GatorState,
 } from './characters.js';
 import {
-  createVehicles, createBoats, createTraffic, respawnTrafficCar, separateTrafficCars, playHorn, Vehicle,
+  createVehicles, createBoats, createTraffic, respawnTrafficCar, separateTrafficCars, Vehicle,
   createPoliceCruisers, recallCruiserAsReinforcement, CruiserState, resprayVehicle,
-  RoadblockCruiser, RoadblockBarricade,
+  RoadblockCruiser, RoadblockBarricade, isPoliceCruiser,
 } from './vehicles.js';
 import { KeyClonerGame } from './minigame.js';
-import { drawTitleScreen, drawCharSelect, drawHUD } from './ui.js';
-import { dist, clamp, playTone, randChoice, randRange, drawGlow, segmentCircleHit, segmentVehicleOBBHit } from './utils.js';
+import { drawTitleScreen, drawCharSelect, drawHUD, SFX_TOGGLE_RECT } from './ui.js';
+import { dist, clamp, randChoice, randRange, drawGlow, segmentCircleHit, segmentVehicleOBBHit, obbMTV } from './utils.js';
+import {
+  playTone, playPistol, playSmg, playShotgun, playHit, playArmorHit, playExplosion, playDoor,
+  startHorn, stopHorn, playWanted, playPickup, playClick, updateSiren, setFireActive, toggleMute,
+  playVehicleCollision,
+} from './audio.js';
+import { triggerLiveStream, resetLiveStream, updateLiveStream, drawLiveStream } from './livestream.js';
+
+// How close a vehicle exploding counts as "near" the player/VCPD for the
+// LIVE stream widget's cruiser-explosion trigger (js/livestream.js) --
+// a civilian car blowing up far across the map shouldn't pop the overlay.
+const LIVESTREAM_EXPLOSION_RADIUS = 450;
+
+// How close the player (on foot or in a vehicle) needs to be to a burning
+// vehicle for its crackle loop to be audible -- see Game#isNearBurningVehicle.
+const FIRE_AUDIO_RADIUS = 260;
 
 export class Game {
   constructor(canvas, ctx) {
@@ -111,6 +130,11 @@ export class Game {
     this.time = 0;
     this.lastTs = 0;
     this.loop = this.loop.bind(this);
+
+    // Procedural SFX -- whether the sustained car-horn loop is currently
+    // playing (see #setHorn), so repeated per-frame calls while [H] stays
+    // held don't keep restarting its oscillators.
+    this._hornOn = false;
   }
 
   start() {
@@ -131,9 +155,13 @@ export class Game {
   }
 
   update(dt) {
+    this.updateSfx(dt);
+    updateLiveStream(dt);
+
     switch (this.state) {
       case SceneState.TITLE:
         if (this.input.wasPressed('Enter') || this.input.wasPressed('Space')) {
+          playClick();
           this.state = SceneState.CHAR_SELECT;
         }
         break;
@@ -151,10 +179,85 @@ export class Game {
     }
   }
 
+  // Mute hotkey/HUD-icon handling plus the two continuous SFX loops (the
+  // siren while wanted, the crackle while something's burning) -- runs every
+  // frame regardless of scene state, so both cleanly stop the instant
+  // PLAYING is left (Key Cloner, a fresh BUSTED/WASTED respawn, the title).
+  updateSfx(dt) {
+    if (this.input.wasPressed('KeyM')) toggleMute();
+
+    if (this.state === SceneState.PLAYING && this.input.mouseJustPressed) {
+      const { x, y, w, h } = SFX_TOGGLE_RECT;
+      const mx = this.input.mouseX;
+      const my = this.input.mouseY;
+      if (mx >= x && mx <= x + w && my >= y && my <= y + h) {
+        toggleMute();
+        this.input.mouseJustPressed = false;
+      }
+    }
+
+    const inWorld = this.state === SceneState.PLAYING && !this.endState;
+    updateSiren(dt, inWorld ? this.computeSirenProximity() : 0);
+    setFireActive(inWorld && this.isNearBurningVehicle());
+
+    if (this.state !== SceneState.PLAYING) this.setHorn(false);
+  }
+
+  // Nearest live (non-exploded), actively engaging (not idly on PATROL) and
+  // lit-up (2+ stars) VCPD cruiser's distance, expressed as a 0 (silent, at
+  // or past SIREN_AUDIBLE_RANGE) .. 1 (right on top of it) proximity -- see
+  // audio.js#updateSiren, which rides this every frame for both the siren's
+  // gain and (implicitly, by going silent) whether it's heard at all.
+  // Roadblock cruisers count too (always "lit" once spawned, no PATROL
+  // state of their own to gate on) since they're the same VCPD units, just
+  // already parked across the road.
+  computeSirenProximity() {
+    const playerPos = this.playerTrackPoint();
+    const candidates = this.roadblock ? [...this.cruisers, ...this.roadblock.cruisers] : this.cruisers;
+    let proximity = 0;
+    for (const cruiser of candidates) {
+      if (cruiser.exploded) continue;
+      if (cruiser.cruiserState !== undefined) {
+        if (cruiser.cruiserState === CruiserState.PATROL || cruiser.cruiserState === CruiserState.DISABLED) continue;
+        if ((cruiser.starLevel || 0) < CRUISER_SIREN_MIN_STARS) continue;
+      }
+      const d = dist(playerPos.x, playerPos.y, cruiser.x, cruiser.y);
+      if (d >= SIREN_AUDIBLE_RANGE) continue;
+      const p = 1 - d / SIREN_AUDIBLE_RANGE;
+      if (p > proximity) proximity = p;
+    }
+    return proximity;
+  }
+
+  // True if the active character's own vehicle, or any other damageable
+  // vehicle within FIRE_AUDIO_RADIUS, is in the "burning" state (hp <= 35%,
+  // just before it explodes -- see Vehicle#updateDamageState).
+  isNearBurningVehicle() {
+    const pos = this.playerTrackPoint();
+    const candidates = [...this.collectDamageableVehicles(), ...this.cruisers];
+    for (const v of candidates) {
+      if (!v.burning || v.exploded) continue;
+      if (dist(pos.x, pos.y, v.x, v.y) <= FIRE_AUDIO_RADIUS) return true;
+    }
+    return false;
+  }
+
+  // Starts/stops the sustained horn loop exactly once on each rising/falling
+  // edge -- safe to call every frame with the same `on` value.
+  setHorn(on) {
+    if (on === this._hornOn) return;
+    this._hornOn = on;
+    if (on) startHorn();
+    else stopHorn();
+  }
+
   updateCharSelect() {
+    const prev = this.selectedChar;
     if (this.input.wasPressed('ArrowLeft') || this.input.wasPressed('KeyA')) this.selectedChar = 0;
     if (this.input.wasPressed('ArrowRight') || this.input.wasPressed('KeyD')) this.selectedChar = 1;
+    if (this.selectedChar !== prev) playClick();
     if (this.input.wasPressed('Enter')) {
+      playClick(960);
       this.initWorld();
       this.state = SceneState.PLAYING;
     }
@@ -182,6 +285,7 @@ export class Game {
     this.resprayTimer = 0;
     this.toast = null;
     this.toastTimer = 0;
+    resetLiveStream();
   }
 
   get active() {
@@ -194,11 +298,13 @@ export class Game {
 
   updatePlaying(dt) {
     if (this.endState) {
+      this.setHorn(false);
       this.endStateTimer -= dt;
       if (this.endStateTimer <= 0) this.resolveEndState();
       return;
     }
 
+    let hornActive = false;
     const rects = this.map.getBuildingRects();
     const piers = this.map.getPierRects();
     const vehicleObstacles = this.collectVehicleObstacles();
@@ -266,10 +372,8 @@ export class Game {
               this.updateCompanionDriveBy(companion);
             }
 
-            if (this.input.wasPressed('KeyH')) {
-              playHorn();
-              this.triggerHorn(vehicle);
-            }
+            if (this.input.wasPressed('KeyH')) this.triggerHorn(vehicle);
+            hornActive = this.input.isDown('KeyH');
 
             if (ePressed && !inPayNSpray) {
               if (onWater) this.exitBoat(vehicle);
@@ -316,6 +420,8 @@ export class Game {
         this.prompt = '';
       }
     }
+
+    this.setHorn(hornActive);
   }
 
   // True if the point (x, y) sits inside the given {x,y,w,h} zone rect --
@@ -352,12 +458,16 @@ export class Game {
       }
       this.maybeRecycleTraffic(car, activeVehicle);
     }
-    separateTrafficCars(this.traffic);
 
     this.updateVehicleDamageStates(dt);
     this.cleanupWrecks();
 
     this.updateCruisers(dt, obstacles, trafficPeers, rects);
+    // Solid vehicle-vs-vehicle collisions -- replaces the old same-pool-only
+    // separateTrafficCars push for traffic/cruisers with one combined,
+    // cross-pool OBB-vs-OBB pass (see #updateVehicleCollisions) that also
+    // covers the player's own car, parked story vehicles, and boats.
+    this.updateVehicleCollisions();
     this.updateCops(dt, rects, piers, vehicleObstacles);
     this.updatePedestrians(dt, rects, piers, vehicleObstacles);
     this.checkCopVehicleThreats();
@@ -380,7 +490,13 @@ export class Game {
     for (const cop of this.cops) {
       if (cop.copState !== CopState.PATROL && cop.copState !== CopState.DOWNED) humans.push(cop);
     }
-    for (const gator of this.alligators) gator.update(dt, humans, rects);
+    for (const gator of this.alligators) {
+      gator.update(dt, humans, rects);
+      // LIVE stream trigger #3b: an alligator actually lunging for the
+      // player/companion, not just basking nearby -- see
+      // js/characters.js#Alligator.isChasing and js/livestream.js.
+      if (gator.isChasing(this.active) || gator.isChasing(this.companion)) triggerLiveStream('chaos');
+    }
   }
 
   // Every vehicle an on-foot character (player, companion, cop, pedestrian)
@@ -437,10 +553,87 @@ export class Game {
       // Progressive smoke/burn-down tick -- same "just detonated" signal
       // as #updateVehicleDamageStates gives an ordinary vehicle, just
       // sourced from the cruiser's own disable-not-wreck takeDamage.
-      if (cruiser.updateDamageState(dt)) this.triggerVehicleExplosion(cruiser);
+      if (cruiser.updateDamageState(dt)) {
+        this.triggerVehicleExplosion(cruiser);
+        // Pulls any already-dismounted crew out of the cops pool right now,
+        // before the cruiser's own disabledTimer eventually recalls it
+        // elsewhere as a fresh reinforcement -- otherwise those officers
+        // would linger on indefinitely, no longer tied to any cruiser.
+        this.reboardCruiserCrew(cruiser);
+      }
       cruiser.updateCruiser(dt, obstacles, trafficPeers, rects, playerPos, detect, this.wantedStars);
+      this.updateCruiserCrew(cruiser, playerPos);
     }
-    separateTrafficCars(this.cruisers);
+  }
+
+  // Dismounts 1-2 officers once a cruiser has braked to a stop at
+  // engagement range (see PoliceCruiser#updateCruiser), and reboards them
+  // (removing them from the cops pool and freeing the cruiser to patrol/
+  // pursue again) once the player's run far enough off or the Wanted Level
+  // itself has cleared.
+  updateCruiserCrew(cruiser, playerPos) {
+    if (cruiser.crewDeployed) {
+      const d = dist(cruiser.x, cruiser.y, playerPos.x, playerPos.y);
+      if (d > CRUISER_REBOARD_DIST || this.wantedStars <= 0) this.reboardCruiserCrew(cruiser);
+      return;
+    }
+    if (cruiser.cruiserState === CruiserState.PARKED && cruiser.dismounted && Math.abs(cruiser.speed) < 8) {
+      this.deployCruiserCrew(cruiser);
+    }
+  }
+
+  // Spawns 1 (routine stop) or 2 (2+ stars -- driver + partner) VCPDCop
+  // instances onto walkable street offsets beside the cruiser's left/right
+  // doors, already committed to an active on-foot chase of the player --
+  // pushed into the same bounded `this.cops` pool a 4-Star Roadblock's own
+  // officers use (see #spawnRoadblock), so they fight exactly like any
+  // other foot cop (weapon tier, combat AI, takeDamage/downed/revive) with
+  // no extra plumbing needed.
+  deployCruiserCrew(cruiser) {
+    const count = this.wantedStars >= CRUISER_SIREN_MIN_STARS ? CRUISER_CREW_MAX : CRUISER_CREW_MIN;
+    const sides = count >= 2 ? [-1, 1] : [Math.random() < 0.5 ? -1 : 1];
+    const playerPos = this.playerTrackPoint();
+    const rightX = -Math.sin(cruiser.angle);
+    const rightY = Math.cos(cruiser.angle);
+    const lateral = cruiser.def.width / 2 + CRUISER_DOOR_OFFSET;
+
+    const officers = [];
+    for (const side of sides) {
+      const ox = cruiser.x + rightX * lateral * side;
+      const oy = cruiser.y + rightY * lateral * side;
+      const officer = new VCPDCop(ox, oy, { type: 'box', minX: 0, maxX: CITY_WIDTH, minY: 0, maxY: CITY_HEIGHT });
+      officer.isCruiserCrew = true;
+      officer.homeCruiser = cruiser;
+      officer.copState = CopState.CHASE;
+      const dx = playerPos.x - ox;
+      const dy = playerPos.y - oy;
+      const len = Math.hypot(dx, dy) || 1;
+      officer.facing = { x: dx / len, y: dy / len };
+      officers.push(officer);
+      this.cops.push(officer);
+    }
+
+    cruiser.deployedOfficers = officers;
+    cruiser.crewDeployed = true;
+    playDoor();
+  }
+
+  // Pulls this cruiser's deployed officers back out of the cops pool (a
+  // simple, arcade-appropriate "hopped back in" abstraction -- no walk-back
+  // animation) and frees the cruiser itself to resume patrol/pursuit.
+  reboardCruiserCrew(cruiser) {
+    if (!cruiser.crewDeployed) return;
+    for (const officer of cruiser.deployedOfficers) {
+      const idx = this.cops.indexOf(officer);
+      if (idx !== -1) this.cops.splice(idx, 1);
+    }
+    cruiser.deployedOfficers = [];
+    cruiser.crewDeployed = false;
+    cruiser.dismounted = false;
+    if (cruiser.cruiserState !== CruiserState.DISABLED) {
+      cruiser.cruiserState = CruiserState.PATROL;
+      cruiser.syncToPath(true);
+    }
   }
 
   updateCops(dt, rects, piers, vehicles = []) {
@@ -448,8 +641,99 @@ export class Game {
     const playerOnFoot = !this.active.inVehicle;
     const detect = COP_DETECT_RADIUS[this.wantedStars] || 0;
     for (const cop of this.cops) {
-      cop.updatePatrolOrChase(dt, rects, piers, playerPos, detect, playerOnFoot, this.wantedStars, vehicles);
+      // A cruiser's dismounted crew stays committed to the chase out to
+      // CRUISER_REBOARD_DIST (well past any star level's own COP_DETECT_
+      // RADIUS) instead of reverting to PATROL the moment the player drifts
+      // past the ordinary foot-cop detection range -- Game#updateCruiserCrew
+      // is what actually reboards them once they're truly out of it.
+      const copDetect = cop.isCruiserCrew ? CRUISER_REBOARD_DIST : detect;
+      cop.updatePatrolOrChase(dt, rects, piers, playerPos, copDetect, playerOnFoot, this.wantedStars, vehicles);
     }
+  }
+
+  // ---------------------------------------------------------------------
+  // Solid vehicle-vs-vehicle collisions
+  // ---------------------------------------------------------------------
+
+  // Every pair of land vehicles (the player's own car, parked story
+  // vehicles, civilian traffic, and VCPD cruisers) and, separately, every
+  // pair of boats, gets a full OBB-vs-OBB SAT test each physics step (see
+  // #resolveVehiclePair) so nobody can drive through another vehicle's
+  // body. Run after every vehicle pool's own per-frame movement (including
+  // cruiser pursuit/patrol), same slot the old separateTrafficCars calls
+  // used to occupy.
+  updateVehicleCollisions() {
+    const land = [...this.vehicles, ...this.traffic, ...this.cruisers];
+    for (let i = 0; i < land.length; i++) {
+      for (let j = i + 1; j < land.length; j++) this.resolveVehiclePair(land[i], land[j]);
+    }
+    for (let i = 0; i < this.boats.length; i++) {
+      for (let j = i + 1; j < this.boats.length; j++) this.resolveVehiclePair(this.boats[i], this.boats[j]);
+    }
+  }
+
+  // One pair's full collision response: a cheap radius broad-phase, then
+  // (if that passes) the real OBB-vs-OBB SAT test. On overlap: push both
+  // bodies apart along the minimum-penetration axis (split by relative
+  // mass -- a van barely budges a sedan it clips), a quick momentum-transfer
+  // bounce kick along that same axis, and a flat speed scrub for both so a
+  // collision actually costs momentum instead of either car sailing through
+  // unaffected. A genuinely high-speed hit additionally damages both bodies,
+  // sparks at the contact point, and a collision thud -- gated by its own
+  // per-vehicle cooldown so two cars staying pressed together doesn't spam
+  // the hit every single frame.
+  resolveVehiclePair(a, b) {
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const maxReach = a.radius + b.radius;
+    if (dx * dx + dy * dy > maxReach * maxReach) return;
+
+    const hit = obbMTV(
+      { x: a.x, y: a.y, angle: a.angle, hw: a.def.length / 2, hh: a.def.width / 2 },
+      { x: b.x, y: b.y, angle: b.angle, hw: b.def.length / 2, hh: b.def.width / 2 },
+    );
+    if (!hit) return;
+
+    const massA = a.def.length * a.def.width;
+    const massB = b.def.length * b.def.width;
+    const shareA = massB / (massA + massB);
+    const shareB = massA / (massA + massB);
+
+    a.x -= hit.nx * hit.depth * shareA;
+    a.y -= hit.ny * hit.depth * shareA;
+    b.x += hit.nx * hit.depth * shareB;
+    b.y += hit.ny * hit.depth * shareB;
+
+    const relVx = b.vx - a.vx;
+    const relVy = b.vy - a.vy;
+    const impactSpeed = Math.abs(relVx * hit.nx + relVy * hit.ny);
+
+    const bounce = Math.min(impactSpeed, 260) * VEHICLE_COLLISION_BOUNCE;
+    a.vx -= hit.nx * bounce * shareA;
+    a.vy -= hit.ny * bounce * shareA;
+    b.vx += hit.nx * bounce * shareB;
+    b.vy += hit.ny * bounce * shareB;
+
+    const damp = 1 - Math.min(0.6, impactSpeed * VEHICLE_COLLISION_DAMP);
+    a.speed *= damp;
+    b.speed *= damp;
+
+    if (impactSpeed <= VEHICLE_COLLISION_DAMAGE_THRESHOLD) return;
+    const now = this.time;
+    if (now - (a._lastCollisionTime ?? -999) < VEHICLE_COLLISION_FX_COOLDOWN
+      || now - (b._lastCollisionTime ?? -999) < VEHICLE_COLLISION_FX_COOLDOWN) return;
+    a._lastCollisionTime = now;
+    b._lastCollisionTime = now;
+
+    const dmg = (impactSpeed - VEHICLE_COLLISION_DAMAGE_THRESHOLD) * VEHICLE_COLLISION_DAMAGE_SCALE;
+    a.takeDamage(dmg * shareB);
+    b.takeDamage(dmg * shareA);
+
+    const cx = (a.x + b.x) / 2;
+    const cy = (a.y + b.y) / 2;
+    this.spawnImpactSpark(cx, cy, '#ffe9a8');
+    this.spawnImpactSpark(cx, cy, '#ff9a3c');
+    playVehicleCollision();
   }
 
   // ---------------------------------------------------------------------
@@ -618,8 +902,8 @@ export class Game {
     this.ejectVehicleOccupants(v);
     this.spawnExplosionFX(v.x, v.y);
     this.camera.shake(VEHICLE_EXPLOSION_SHAKE_MAG, VEHICLE_EXPLOSION_SHAKE_TIME);
-    playTone(90, 0.3, 'sawtooth', 0.3);
-    playTone(55, 0.5, 'sawtooth', 0.22, 0.05);
+    playExplosion();
+    this.maybeTriggerExplosionLiveStream(v);
 
     const radius = VEHICLE_EXPLOSION_RADIUS;
     const falloff = (d) => VEHICLE_EXPLOSION_DAMAGE * (1 - clamp(d / radius, 0, 1));
@@ -660,6 +944,28 @@ export class Game {
     }
 
     if (this.hasWitnessNear(v.x, v.y, SHOOT_WITNESS_RADIUS)) this.addWantedStars(1);
+  }
+
+  // LIVE stream trigger #1: a VCPD cruiser going up always counts, and so
+  // does any other vehicle detonating close enough to the player or a cop to
+  // plausibly be caught on someone's phone -- see js/livestream.js and
+  // js/vehicles.js#isPoliceCruiser.
+  maybeTriggerExplosionLiveStream(v) {
+    if (isPoliceCruiser(v)) {
+      triggerLiveStream('cruiser');
+      return;
+    }
+    const playerPos = this.playerTrackPoint();
+    if (dist(playerPos.x, playerPos.y, v.x, v.y) <= LIVESTREAM_EXPLOSION_RADIUS) {
+      triggerLiveStream('cruiser');
+      return;
+    }
+    for (const cop of this.cops) {
+      if (dist(cop.x, cop.y, v.x, v.y) <= LIVESTREAM_EXPLOSION_RADIUS) {
+        triggerLiveStream('cruiser');
+        return;
+      }
+    }
   }
 
   // Force-ejects whoever's still seated in v (the player, the companion, or
@@ -783,7 +1089,7 @@ export class Game {
         if (dist(c.x, c.y, p.x, p.y) > PICKUP_RADIUS + CHAR_RADIUS) continue;
         c.ammo.smg = (c.ammo.smg ?? 0) + p.amount;
         this.pickups.splice(i, 1);
-        playTone(620, 0.08, 'square', 0.16);
+        playPickup();
         if (c === this.active) this.showToast(`+${p.amount} SMG AMMO`);
         break;
       }
@@ -889,6 +1195,7 @@ export class Game {
     const wasAlive = ped.hp > 0;
     ped.takeDamage(b.damage);
     ped.applyHitFeedback(b.vx / dirLen, b.vy / dirLen);
+    playHit();
     this.spawnImpactSpark(b.x, b.y, '#ff5050');
     this.spawnBloodBurst(b.x, b.y);
     if (wasAlive && ped.hp <= 0) {
@@ -917,6 +1224,7 @@ export class Game {
         const nx = d > 0.0001 ? (cop.x - v.x) / d : 1;
         const ny = d > 0.0001 ? (cop.y - v.y) / d : 0;
         cop.applyHitFeedback(nx, ny);
+        playHit();
         this.spawnBloodBurst(cop.x, cop.y);
         this.spawnBloodSplatter(cop.x, cop.y);
         if (v === playerVehicle) this.ensureMinWantedStars(COP_HIT_MIN_STARS);
@@ -930,11 +1238,13 @@ export class Game {
   // ---------------------------------------------------------------------
 
   updateWeaponSwitching(active) {
+    const before = active.weapon;
     if (this.input.wasPressed('Digit1')) active.setWeapon('unarmed');
     if (this.input.wasPressed('Digit2')) active.setWeapon('pistol');
     if (this.input.wasPressed('Digit3')) active.setWeapon('smg');
     if (this.input.wasPressed('Digit4')) active.setWeapon('shotgun');
     if (this.input.wasPressed('Tab')) active.cycleWeapon();
+    if (active.weapon !== before) playClick(540);
   }
 
   // Tracks the mouse cursor in world space every frame (for the crosshair),
@@ -996,6 +1306,7 @@ export class Game {
   spawnShotgunBlast(shooter, angle) {
     const w = WEAPONS.shotgun;
     const muzzleDist = 14;
+    playShotgun();
     for (let i = 0; i < w.pellets; i++) {
       const t = w.pellets === 1 ? 0 : i / (w.pellets - 1) - 0.5;
       const pelletAngle = angle + t * w.spreadCone + (Math.random() - 0.5) * 0.05;
@@ -1045,6 +1356,9 @@ export class Game {
       this.spawnBullet(companion, angle, companion.weapon, false);
       companion.consumeShot();
       this.spawnMuzzleFlash(companion, angle);
+      // LIVE stream trigger #3a: a drive-by shootout in progress -- see
+      // js/livestream.js.
+      triggerLiveStream('chaos');
     }
   }
 
@@ -1076,6 +1390,8 @@ export class Game {
 
   spawnBullet(shooter, angle, weaponId, isEnemy) {
     const w = WEAPONS[weaponId];
+    if (weaponId === 'smg') playSmg();
+    else if (weaponId === 'pistol') playPistol();
     const a = angle + (Math.random() - 0.5) * (w.spread || 0);
     const speed = w.bulletSpeed || BULLET_SPEED_DEFAULT;
     const muzzleDist = 14;
@@ -1115,6 +1431,7 @@ export class Game {
   // metal -- two overlapping radiating-line sparks in slightly different
   // tones read as a fuller "hit" than one flat-colored burst.
   spawnVehicleHitSparks(x, y) {
+    playArmorHit();
     this.spawnImpactSpark(x, y, '#ffcc00');
     this.spawnImpactSpark(x, y, '#ff8a1e');
   }
@@ -1178,6 +1495,7 @@ export class Game {
           const dirLen = Math.hypot(b.vx, b.vy) || 1;
           c.takeDamage(b.damage);
           c.applyHitFeedback(b.vx / dirLen, b.vy / dirLen);
+          playHit();
           this.spawnImpactSpark(b.x, b.y, '#ff5050');
           if (c.hp <= 0 && c === this.active) this.triggerWasted();
           return true;
@@ -1247,6 +1565,7 @@ export class Game {
     const dirLen = Math.hypot(b.vx, b.vy) || 1;
     const justDowned = cop.takeDamage(b.damage);
     cop.applyHitFeedback(b.vx / dirLen, b.vy / dirLen);
+    playHit();
     this.spawnImpactSpark(b.x, b.y, '#ffcc00');
     this.spawnBloodBurst(b.x, b.y);
     this.ensureMinWantedStars(justDowned ? COP_DOWN_MIN_STARS : COP_HIT_MIN_STARS);
@@ -1263,10 +1582,19 @@ export class Game {
     if (this.endState) return;
     const floor = clamp(n, 0, WANTED_MAX_STARS);
     if (this.wantedStars < floor) {
+      const prev = this.wantedStars;
       this.wantedStars = floor;
       this.wantedClearTimer = 0;
+      playWanted();
       this.spawnReinforcements();
+      this.maybeTriggerWantedLiveStream(prev);
     }
+  }
+
+  // LIVE stream trigger #2: crossing up into a 3+ star manhunt -- see
+  // js/livestream.js.
+  maybeTriggerWantedLiveStream(prevStars) {
+    if (prevStars < 3 && this.wantedStars >= 3) triggerLiveStream('wanted3');
   }
 
   // ---------------------------------------------------------------------
@@ -1414,7 +1742,11 @@ export class Game {
     const prev = this.wantedStars;
     this.wantedStars = clamp(this.wantedStars + n, 0, WANTED_MAX_STARS);
     this.wantedClearTimer = 0;
-    if (this.wantedStars > prev) this.spawnReinforcements();
+    if (this.wantedStars > prev) {
+      playWanted();
+      this.spawnReinforcements();
+      this.maybeTriggerWantedLiveStream(prev);
+    }
   }
 
   // Calls in backup: recalls the farthest currently-patrolling cop and
@@ -1491,6 +1823,7 @@ export class Game {
           activeVehicle.y += ny * overlap;
           activeVehicle.speed *= 0.5;
           activeVehicle.takeDamage(RAM_VEHICLE_DAMAGE);
+          playHit();
           cruiser.ramCooldown = CRUISER_RAM_COOLDOWN;
           this.addWantedStars(1);
         }
@@ -1503,6 +1836,7 @@ export class Game {
           active.x += nx * (minDist - d);
           active.y += ny * (minDist - d);
           active.takeDamage((Math.abs(cruiser.speed) - RAM_DAMAGE_SPEED_THRESHOLD) * RAM_DAMAGE_SCALE);
+          playHit();
           cruiser.ramCooldown = CRUISER_RAM_COOLDOWN;
         }
       }
@@ -1650,6 +1984,7 @@ export class Game {
   }
 
   boardVehicle(vehicle) {
+    playDoor();
     const active = this.active;
     const companion = this.companion;
     active.inVehicle = vehicle;
@@ -1663,6 +1998,7 @@ export class Game {
   }
 
   exitVehicle(vehicle) {
+    playDoor();
     const active = this.active;
     const companion = this.companion;
     const driverPos = vehicle.getSeatWorldPos('driver');
@@ -1692,6 +2028,7 @@ export class Game {
   // fixed offset from the hull, so stepping out never strands anyone on
   // open water.
   exitBoat(boat) {
+    playDoor();
     const active = this.active;
     const companion = this.companion;
     const landing = this.findNearestShorePoint(boat.x, boat.y);
@@ -1807,6 +2144,8 @@ export class Game {
       ? { x: this.active.inVehicle.x, y: this.active.inVehicle.y }
       : { x: this.active.x, y: this.active.y };
     this.map.drawMinimap(ctx, activePos, [...this.vehicles, ...this.traffic, ...this.cruisers], this.boats, 76);
+
+    drawLiveStream(ctx);
 
     if (!this.active.inVehicle && this.active.weapon !== 'unarmed') {
       this.drawCrosshair(ctx);

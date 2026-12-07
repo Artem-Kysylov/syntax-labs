@@ -341,12 +341,35 @@ export const COP_ARREST_HOLD_TIME = 1.5;
 
 export const CRUISER_COUNT = 4;
 export const CRUISER_DETECT_RADIUS = [0, 210, 240, 270, 300, 330];
-export const CRUISER_STOP_DIST = 60;
+// Once a pursuing cruiser (any star level) closes within this distance of
+// the player it brakes to a stop instead of ramming forever -- the "closes
+// within engagement range and slows/stops" moment that lets its crew
+// actually get out and fight on foot (see PoliceCruiser#updateCruiser and
+// Game#deployCruiserCrew). Sits inside the GTA-style ~200-270px band real
+// VCPD units pull over at.
+export const CRUISER_ENGAGE_DIST = 240;
+// How far the player can get from a cruiser whose crew is already out
+// before those officers hop back in and the cruiser resumes patrol/pursuit
+// (see Game#updateCruiserCrew) -- comfortably past every star level's own
+// CRUISER_DETECT_RADIUS so a cruiser that's lost the player via distance
+// always gets a chance to reboard rather than sitting abandoned forever.
+export const CRUISER_REBOARD_DIST = 500;
+// 1 officer steps out for a routine 1-star stop, 2 (driver + partner) once
+// the Wanted Level is serious enough to flash lights (CRUISER_SIREN_MIN_STARS).
+export const CRUISER_CREW_MIN = 1;
+export const CRUISER_CREW_MAX = 2;
+// Lateral distance past the cruiser's own body an exiting officer lands at,
+// beside the left/right door -- not on top of the car.
+export const CRUISER_DOOR_OFFSET = 18;
 // Indexed by star level -- 1 star follows at a moderate clip and parks up
 // to let an officer out; 2-5 stars floor it and ram/block aggressively.
 export const CRUISER_CHASE_THROTTLE = [0, 0.55, 0.9, 1, 1, 1];
 export const CRUISER_SIREN_MIN_STARS = 2;
 export const CRUISER_RAM_COOLDOWN = 1.2;
+// How far the player can hear a live (non-destroyed), actively pursuing/
+// lit-up VCPD cruiser's siren -- scaled smoothly to silent at this edge, see
+// Game#computeSirenProximity and audio.js#updateSiren.
+export const SIREN_AUDIBLE_RANGE = 580;
 
 export const BUSTED_OVERLAY_TIME = 2.6;
 export const WASTED_OVERLAY_TIME = 2.6;
@@ -487,6 +510,20 @@ export const VEHICLE_DEFAULT_HP = 75;
 export const CRASH_SPEED_THRESHOLD = 90;
 export const CRASH_DAMAGE_SCALE = 0.1;
 export const RAM_VEHICLE_DAMAGE = 10;
+
+// Solid vehicle-vs-vehicle collisions -- every pair of active vehicles gets
+// an OBB-vs-OBB SAT push-apart every physics step (see utils.js#obbMTV and
+// Game#resolveVehiclePair). BOUNCE/DAMP shape the momentum-transfer "feel"
+// (a quick kick apart along the contact normal, then both vehicles' own
+// speed scrubbed down); DAMAGE_THRESHOLD/SCALE and FX_COOLDOWN gate the
+// "high-speed collision" case (damage + sparks + a thud) separately from
+// the always-on positional/speed response, so a slow fender-bender just
+// nudges two cars apart in silence.
+export const VEHICLE_COLLISION_BOUNCE = 0.5;
+export const VEHICLE_COLLISION_DAMP = 0.003;
+export const VEHICLE_COLLISION_DAMAGE_THRESHOLD = 70;
+export const VEHICLE_COLLISION_DAMAGE_SCALE = 0.09;
+export const VEHICLE_COLLISION_FX_COOLDOWN = 0.35;
 
 // Progressive damage feedback, both purely cosmetic until VEHICLE_BURN_
 // HP_FRACTION: a light gray wisp of hood smoke kicks in first, as an early

@@ -136,6 +136,42 @@ export function resolveCircleVsVehicles(entity, radius, vehicles, exclude = null
   }
 }
 
+// Minimum-translation-vector SAT test between two oriented rectangles --
+// `a`/`b` are {x, y, angle, hw, hh} (center, heading, half-length along the
+// heading, half-width across it). Returns null the instant any of the 4
+// candidate axes (each box's own forward/right axis) separates them, else
+// {nx, ny, depth}: the direction (pointing from a toward b) and penetration
+// depth along whichever axis has the *least* overlap -- the axis a solid
+// push-apart should happen along, same idea as resolveCircleVsRects but for
+// two full rotated bodies instead of a circle vs an axis-aligned rect. Used
+// by Game#resolveVehiclePair to keep every pair of vehicles solid.
+export function obbMTV(a, b) {
+  const ac = Math.cos(a.angle), as = Math.sin(a.angle);
+  const bc = Math.cos(b.angle), bs = Math.sin(b.angle);
+  const axes = [
+    { x: ac, y: as }, { x: -as, y: ac },
+    { x: bc, y: bs }, { x: -bs, y: bc },
+  ];
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  let minOverlap = Infinity;
+  let mtvX = 1;
+  let mtvY = 0;
+  for (const axis of axes) {
+    const centerDist = dx * axis.x + dy * axis.y;
+    const ra = Math.abs(a.hw * (ac * axis.x + as * axis.y)) + Math.abs(a.hh * (-as * axis.x + ac * axis.y));
+    const rb = Math.abs(b.hw * (bc * axis.x + bs * axis.y)) + Math.abs(b.hh * (-bs * axis.x + bc * axis.y));
+    const overlap = ra + rb - Math.abs(centerDist);
+    if (overlap <= 0) return null;
+    if (overlap < minOverlap) {
+      minOverlap = overlap;
+      mtvX = centerDist >= 0 ? axis.x : -axis.x;
+      mtvY = centerDist >= 0 ? axis.y : -axis.y;
+    }
+  }
+  return { nx: mtvX, ny: mtvY, depth: minOverlap };
+}
+
 // Swept segment-vs-oriented-bounding-box hit test: true if the segment
 // (x1,y1)->(x2,y2) -- a fast bullet's whole path for this one frame -- ever
 // crosses `vehicle`'s rotated footprint, expanded by `pad` on every side,
@@ -203,32 +239,6 @@ export function segmentCircleHit(x1, y1, x2, y2, cx, cy, r) {
   return Math.hypot(cx - px, cy - py) <= r;
 }
 
-// Shared retro Web Audio helpers -- one AudioContext for the whole game
-// (Key Cloner beeps, the vehicle horn, etc.) instead of one per feature.
-let sharedAudioCtx = null;
-export function getAudioCtx() {
-  if (!sharedAudioCtx) {
-    const AC = window.AudioContext || window.webkitAudioContext;
-    if (AC) sharedAudioCtx = new AC();
-  }
-  if (sharedAudioCtx && sharedAudioCtx.state === 'suspended') {
-    sharedAudioCtx.resume();
-  }
-  return sharedAudioCtx;
-}
-
-export function playTone(freq, duration = 0.09, type = 'square', gainLevel = 0.18, startTime = 0) {
-  const ctx = getAudioCtx();
-  if (!ctx) return;
-  const t0 = ctx.currentTime + startTime;
-  const osc = ctx.createOscillator();
-  const gain = ctx.createGain();
-  osc.type = type;
-  osc.frequency.setValueAtTime(freq, t0);
-  gain.gain.setValueAtTime(gainLevel, t0);
-  gain.gain.exponentialRampToValueAtTime(0.0001, t0 + duration);
-  osc.connect(gain);
-  gain.connect(ctx.destination);
-  osc.start(t0);
-  osc.stop(t0 + duration);
-}
+// Retro Web Audio SFX (procedural gunshots, impacts, siren/fire loops, the
+// HUD mute toggle, etc.) now live in their own dedicated module -- see
+// js/audio.js.

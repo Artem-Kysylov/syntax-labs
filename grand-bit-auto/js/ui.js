@@ -3,6 +3,7 @@
 import { CANVAS_WIDTH, CANVAS_HEIGHT, CHARACTERS, WANTED_MAX_STARS, WEAPONS } from './constants.js';
 import { drawGlow, clamp } from './utils.js';
 import { SPRITE_FRAMES, drawSpriteFrame, isSheetReady } from './sprites.js';
+import { isMuted } from './audio.js';
 
 const STAT_ORDER = ['DRIVING', 'HACKING', 'SPEED', 'COMBAT'];
 
@@ -344,6 +345,52 @@ function drawWeaponHUD(ctx, game) {
   ctx.restore();
 }
 
+// Top-center clickable SFX mute toggle -- geometry exported so Game can hit-
+// test a click against the exact same rect this draws into (HUD is drawn in
+// plain screen space, same coordinate space as the InputManager's mouseX/Y).
+export const SFX_TOGGLE_RECT = { x: CANVAS_WIDTH / 2 - 62, y: 10, w: 124, h: 24 };
+
+function drawSfxToggle(ctx, muted) {
+  const { x, y, w, h } = SFX_TOGGLE_RECT;
+  const color = muted ? '#5a5570' : '#2bff8f';
+  ctx.save();
+  ctx.fillStyle = 'rgba(10,8,20,0.7)';
+  ctx.fillRect(x, y, w, h);
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1;
+  ctx.strokeRect(x, y, w, h);
+
+  // Tiny 8-bit speaker glyph: a square body, a triangular cone, then either
+  // a slash (muted) or a radiating arc (on) past the cone's tip.
+  const ix = x + 14;
+  const iy = y + h / 2;
+  ctx.fillStyle = color;
+  ctx.fillRect(ix - 7, iy - 4, 4, 8);
+  ctx.beginPath();
+  ctx.moveTo(ix - 3, iy - 4);
+  ctx.lineTo(ix + 5, iy - 9);
+  ctx.lineTo(ix + 5, iy + 9);
+  ctx.lineTo(ix - 3, iy + 4);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = muted ? 2 : 1.4;
+  ctx.beginPath();
+  if (muted) {
+    ctx.moveTo(ix - 9, iy - 8);
+    ctx.lineTo(ix + 10, iy + 8);
+  } else {
+    ctx.arc(ix + 7, iy, 6, -0.6, 0.6);
+  }
+  ctx.stroke();
+
+  ctx.font = '7px "Press Start 2P", monospace';
+  ctx.textAlign = 'left';
+  ctx.fillStyle = color;
+  ctx.fillText(muted ? 'SFX MUTE' : 'SFX ON', x + 28, y + h / 2 + 3);
+  ctx.restore();
+}
+
 // Classic retro "BUSTED" / "WASTED" banner, shown full-screen while
 // game.endState freezes the world for a beat before the respawn.
 function drawEndStateOverlay(ctx, game) {
@@ -478,5 +525,6 @@ export function drawHUD(ctx, game) {
   drawWantedStars(ctx, game);
   drawWeaponHUD(ctx, game);
   drawToast(ctx, game);
+  drawSfxToggle(ctx, isMuted());
   if (game.endState) drawEndStateOverlay(ctx, game);
 }

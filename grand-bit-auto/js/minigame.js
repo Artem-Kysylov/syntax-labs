@@ -6,7 +6,8 @@ import {
   KEY_CLONER_SOLVE_BONUS, KEY_CLONER_MISS_PENALTY,
 } from './constants.js';
 import { Dir } from './input.js';
-import { clamp, randRange, playTone } from './utils.js';
+import { clamp, randRange } from './utils.js';
+import { playClick, playTone, playPickup, playError } from './audio.js';
 
 // Fixed sequence, shown as "1. [W]  2. [A]  3. [S]  4. [D]"
 const DIR_ORDER = [Dir.UP, Dir.LEFT, Dir.DOWN, Dir.RIGHT];
@@ -20,10 +21,6 @@ const CODE_TO_DIR = {
   KeyS: Dir.DOWN, ArrowDown: Dir.DOWN,
   KeyD: Dir.RIGHT, ArrowRight: Dir.RIGHT,
 };
-
-function playBeep(freq, duration = 0.09) {
-  playTone(freq, duration, 'square', 0.18);
-}
 
 function playMissThud() {
   playTone(140, 0.12, 'sawtooth', 0.12);
@@ -118,7 +115,7 @@ export class KeyClonerGame {
     if (bar.pos >= dMin && bar.pos <= dMax) {
       bar.solved = true;
       bar.flashTimer = 0.35;
-      playBeep(420 + this.activeIndex * 110);
+      playClick(420 + this.activeIndex * 110);
       this.timeRemaining = Math.min(this.timeLimit, this.timeRemaining + KEY_CLONER_SOLVE_BONUS);
       this.activeIndex += 1;
       if (this.activeIndex >= this.bars.length) {
@@ -137,6 +134,8 @@ export class KeyClonerGame {
   finish(success) {
     this.finished = true;
     this.success = success;
+    if (success) playPickup();
+    else playError();
   }
 
   draw(ctx) {

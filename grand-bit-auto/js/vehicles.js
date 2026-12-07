@@ -8,13 +8,13 @@ import {
   TRAFFIC_RECYCLE_DIST, TRAFFIC_BRAKE_LOOKAHEAD, TRAFFIC_BRAKE_CONE_SPREAD, TRAFFIC_TURN_SLOWDOWN_DIST,
   TRAFFIC_INTERSECTION_HOLD_DIST, TRAFFIC_INTERSECTION_RADIUS,
   TRAFFIC_STUCK_SPEED, TRAFFIC_STUCK_TIME, TRAFFIC_STUCK_CREEP_FACTOR,
-  CRUISER_COUNT, CRUISER_STOP_DIST, CRUISER_CHASE_THROTTLE, CRUISER_SIREN_MIN_STARS,
+  CRUISER_COUNT, CRUISER_ENGAGE_DIST, CRUISER_CHASE_THROTTLE, CRUISER_SIREN_MIN_STARS,
   CRUISER_DISABLED_TIME,
   VEHICLE_DEFAULT_HP, CRASH_SPEED_THRESHOLD, CRASH_DAMAGE_SCALE, RESPRAY_COLORS,
   ROADBLOCK_BODY_FRICTION, ROADBLOCK_RAM_IMPULSE_SCALE, ROADBLOCK_CRUISER_MASS, ROADBLOCK_RAM_SPIN_SCALE,
   VEHICLE_SMOKE_HP_FRACTION, VEHICLE_BURN_HP_FRACTION, VEHICLE_BURN_DRAIN_TIME, VEHICLE_WRECK_EMBER_TIME,
 } from './constants.js';
-import { clamp, lerp, resolveCircleVsRects, drawGlow, smoothFollow, randRange, randChoice, dist, getAudioCtx } from './utils.js';
+import { clamp, lerp, resolveCircleVsRects, drawGlow, smoothFollow, randRange, randChoice, dist } from './utils.js';
 
 function getTypeDef(id) {
   return VEHICLE_TYPES.find((t) => t.id === id);
@@ -22,6 +22,16 @@ function getTypeDef(id) {
 
 function getBoatTypeDef(id) {
   return BOAT_TYPES.find((t) => t.id === id);
+}
+
+// True for any VCPD cruiser body -- the patrol PoliceCruiser pool and a live
+// Roadblock's RoadblockCruiser units alike (both get built off the same
+// 'policeCruiser' VEHICLE_TYPES def, see createPoliceCruisers/
+// Game#spawnRoadblock) -- lets Game tell a cop-car explosion from an
+// ordinary civilian one for the LIVE stream widget (js/livestream.js)
+// without needing an instanceof check per cruiser class.
+export function isPoliceCruiser(vehicle) {
+  return !!(vehicle && vehicle.def && vehicle.def.id === 'policeCruiser');
 }
 
 export class Vehicle {
@@ -774,6 +784,13 @@ export class PoliceCruiser extends TrafficCar {
     this.dismounted = false;
     this.ramCooldown = 0;
     this.disabledTimer = 0;
+    // Crew-disembark state -- see Game#deployCruiserCrew/#reboardCruiserCrew.
+    // `crewDeployed` gates a single dismount per stop (never re-spawns a
+    // fresh crew while the current one is still out); `deployedOfficers` is
+    // Game's own list of the VCPDCop instances this cruiser is responsible
+    // for, so it can pull exactly those back out of the cops pool again.
+    this.crewDeployed = false;
+    this.deployedOfficers = [];
   }
 
   // Bullet damage from the player/companion's drive-by fire, or the fast
@@ -839,6 +856,20 @@ export class PoliceCruiser extends TrafficCar {
       return;
     }
 
+    // Crew's already out fighting on foot (see Game#deployCruiserCrew) --
+    // the cruiser itself just idles at the curb with lights flashing (no
+    // driving, no re-ram) until Game's own reboard check (player beyond
+    // CRUISER_REBOARD_DIST, or the Wanted Level clearing) pulls the
+    // officers back in and frees it to patrol/pursue again.
+    if (this.crewDeployed) {
+      const decay = Math.max(0, 1 - dt * 4);
+      this.speed *= decay;
+      this.vx *= decay;
+      this.vy *= decay;
+      resolveCircleVsRects(this, this.radius, buildingRects);
+      return;
+    }
+
     const d = dist(this.x, this.y, playerPos.x, playerPos.y);
     const inRange = detectRadius > 0 && d <= detectRadius;
 
@@ -852,10 +883,14 @@ export class PoliceCruiser extends TrafficCar {
       return;
     }
 
-    // 1 star: follow in and stop short to let an officer out on foot
-    // (game.js spawns/recalls the actual foot-chase cop). 2-5 stars: never
-    // park -- floor it the whole way, which reads as ramming/blocking.
-    if (starLevel <= 1 && d < CRUISER_STOP_DIST) {
+    this.starLevel = starLevel;
+
+    // Any star level: once it's closed to within engagement range, brake to
+    // a stop with sirens still flashing instead of ramming forever -- this
+    // is the moment Game#deployCruiserCrew lets 1-2 officers actually climb
+    // out and pursue/engage on foot, rather than the cruiser just sitting
+    // there "parked" with nobody home.
+    if (d <= CRUISER_ENGAGE_DIST) {
       this.cruiserState = CruiserState.PARKED;
       this.dismounted = true;
       const decay = Math.max(0, 1 - dt * 4);
@@ -867,7 +902,6 @@ export class PoliceCruiser extends TrafficCar {
     }
 
     this.cruiserState = CruiserState.PURSUIT;
-    this.starLevel = starLevel;
     const desiredAngle = Math.atan2(playerPos.y - this.y, playerPos.x - this.x);
     let diff = ((desiredAngle - this.angle + Math.PI) % (Math.PI * 2)) - Math.PI;
     if (diff < -Math.PI) diff += Math.PI * 2;
@@ -883,7 +917,10 @@ export class PoliceCruiser extends TrafficCar {
     super.draw(ctx);
     // Flashing lightbar + additive glow only kicks in at 2+ stars, per the
     // escalation spec -- a 1-star cruiser just follows/parks on headlights.
-    if (this.cruiserState === CruiserState.PURSUIT && this.starLevel >= CRUISER_SIREN_MIN_STARS) {
+    // Stays lit through PARKED too (braking to engage, or crew already out
+    // and fighting), not just while actively PURSUIT-ramming.
+    const engaging = this.cruiserState === CruiserState.PURSUIT || this.cruiserState === CruiserState.PARKED;
+    if (engaging && this.starLevel >= CRUISER_SIREN_MIN_STARS) {
       this.drawLightbar(ctx);
     }
   }
@@ -950,6 +987,13 @@ export function recallCruiserAsReinforcement(cruiser, playerPos) {
   cruiser.braking = false;
   cruiser.cruiserState = CruiserState.PATROL;
   cruiser.dismounted = false;
+  // Defensive reset -- Game#reboardCruiserCrew already clears these the
+  // instant this cruiser explodes (see Game#updateCruisers), well before
+  // its disabledTimer ever gets here, but a stale crew reference lingering
+  // on a cruiser that's about to patrol fresh elsewhere would otherwise be
+  // a silent leak in the cops pool.
+  cruiser.crewDeployed = false;
+  cruiser.deployedOfficers = [];
   cruiser.ramCooldown = 0;
   cruiser.hp = cruiser.maxHp;
   cruiser.disabledTimer = 0;
@@ -1187,27 +1231,9 @@ export function separateTrafficCars(cars) {
   }
 }
 
-// Retro two-tone car horn -- a quick "honk-honk" square-wave blast.
-export function playHorn() {
-  const ctx = getAudioCtx();
-  if (!ctx) return;
-  honkTone(ctx, 300, 0, 0.16);
-  honkTone(ctx, 300, 0.2, 0.22);
-}
-
-function honkTone(ctx, freq, startOffset, duration) {
-  const t0 = ctx.currentTime + startOffset;
-  const osc = ctx.createOscillator();
-  const gain = ctx.createGain();
-  osc.type = 'square';
-  osc.frequency.setValueAtTime(freq, t0);
-  gain.gain.setValueAtTime(0.22, t0);
-  gain.gain.exponentialRampToValueAtTime(0.0001, t0 + duration);
-  osc.connect(gain);
-  gain.connect(ctx.destination);
-  osc.start(t0);
-  osc.stop(t0 + duration);
-}
+// The horn's actual sound (sustained while [H] is held) lives in
+// js/audio.js#startHorn/stopHorn now -- this module only owns the startle
+// gameplay effect, see Game#triggerHorn in js/game.js.
 
 function roundRect(ctx, x, y, w, h, r) {
   ctx.beginPath();
