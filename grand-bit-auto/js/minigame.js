@@ -42,6 +42,7 @@ export class KeyClonerGame {
     this.activeIndex = 0;
     this.lastCode = null;
     this._onKeyDown = this._onKeyDown.bind(this);
+    this._onTouch = this._onTouch.bind(this);
     this.bars = DIR_ORDER.map((dir, i) => ({
       dir,
       speed: randRange(1.6, 2.4),
@@ -63,13 +64,20 @@ export class KeyClonerGame {
 
   // Bypasses js/input.js entirely: a dedicated window-level listener owned
   // by this instance, so the Key Cloner can never be starved by frame-order
-  // issues or stale held/justPressed state in the shared InputManager.
+  // issues or stale held/justPressed state in the shared InputManager. The
+  // touch listener rides along the same lifecycle -- on mobile there's no
+  // WASD/arrows to hit the signal with, so any tap on the minigame overlay
+  // acts as a direct press of whichever direction is currently active,
+  // keeping locked vehicles (and Mission 1) fully completable without a
+  // physical keyboard.
   attach() {
     window.addEventListener('keydown', this._onKeyDown);
+    window.addEventListener('touchstart', this._onTouch, { passive: false });
   }
 
   detach() {
     window.removeEventListener('keydown', this._onKeyDown);
+    window.removeEventListener('touchstart', this._onTouch);
   }
 
   _onKeyDown(e) {
@@ -78,6 +86,14 @@ export class KeyClonerGame {
     e.preventDefault();
     this.lastCode = e.code;
     this.handleDirPress(dir);
+  }
+
+  _onTouch(e) {
+    e.preventDefault();
+    const bar = this.activeBar;
+    if (!bar) return;
+    this.lastCode = `TAP[${DIR_GLYPH[bar.dir]}]`;
+    this.handleDirPress(bar.dir);
   }
 
   update(dt) {

@@ -9,6 +9,7 @@ import {
   CRUISER_CREW_MIN, CRUISER_CREW_MAX, CRUISER_DOOR_OFFSET,
   VEHICLE_COLLISION_BOUNCE, VEHICLE_COLLISION_DAMP, VEHICLE_COLLISION_DAMAGE_THRESHOLD,
   VEHICLE_COLLISION_DAMAGE_SCALE, VEHICLE_COLLISION_FX_COOLDOWN,
+  VEHICLE_COLLISION_SEPARATION_SLOP, VEHICLE_COLLISION_CLOSING_SPEED_MIN,
   BUSTED_OVERLAY_TIME, WASTED_OVERLAY_TIME, RAM_DAMAGE_SPEED_THRESHOLD, RAM_DAMAGE_SCALE,
   WEAPONS, BULLET_SPEED_DEFAULT, BULLET_LIFETIME, BULLET_RADIUS, IMPACT_SPARK_LIFETIME, AIM_OVERRIDE_HOLD_TIME,
   SHOOT_WITNESS_RADIUS, COP_HIT_MIN_STARS, COP_DOWN_MIN_STARS, SMG_BURST_COUNT, SMG_BURST_PAUSE, DRIVE_BY_RANGE,
@@ -28,6 +29,7 @@ import {
   BLOOD_COLORS, BLOOD_BURST_MIN, BLOOD_BURST_MAX, BLOOD_PARTICLE_LIFE_MIN, BLOOD_PARTICLE_LIFE_MAX,
   BLOOD_PARTICLE_DRAG, BLOOD_SPLATTER_MAX, BLOOD_SPLATTER_LIFETIME, BLOOD_SPLATTER_FADE_TIME,
   COP_VEHICLE_HIT_COOLDOWN, PED_DEFEATED_FADE_TIME,
+  RADIO_BANNER_DURATION,
 } from './constants.js';
 import { InputManager } from './input.js';
 import { Camera } from './camera.js';
@@ -43,14 +45,19 @@ import {
   RoadblockCruiser, RoadblockBarricade, isPoliceCruiser,
 } from './vehicles.js';
 import { KeyClonerGame } from './minigame.js';
-import { drawTitleScreen, drawCharSelect, drawHUD, SFX_TOGGLE_RECT } from './ui.js';
+import { MissionManager, drawMissionMinimapBlip } from './missions.js';
+import { drawTitleScreen, drawCharSelect, drawHUD, drawPauseOverlay, SFX_TOGGLE_RECT } from './ui.js';
 import { dist, clamp, randChoice, randRange, drawGlow, segmentCircleHit, segmentVehicleOBBHit, obbMTV } from './utils.js';
 import {
   playTone, playPistol, playSmg, playShotgun, playHit, playArmorHit, playExplosion, playDoor,
   startHorn, stopHorn, playWanted, playPickup, playClick, updateSiren, setFireActive, toggleMute,
-  playVehicleCollision,
+  playVehicleCollision, cycleRadioStation, enterVehicleRadio, exitVehicleRadio, updatePlaneHum,
 } from './audio.js';
 import { triggerLiveStream, resetLiveStream, updateLiveStream, drawLiveStream } from './livestream.js';
+import {
+  resetEasterEggs, updateEasterEggs, drawCalHampton, drawPlaneFlyover, getCalSolidRect, getPlanePosition,
+} from './easter_eggs.js';
+import { isTouchDevice, getTouchStick, updateTouchHUD } from './touch.js';
 
 // How close a vehicle exploding counts as "near" the player/VCPD for the
 // LIVE stream widget's cruiser-explosion trigger (js/livestream.js) --
@@ -60,6 +67,10 @@ const LIVESTREAM_EXPLOSION_RADIUS = 450;
 // How close the player (on foot or in a vehicle) needs to be to a burning
 // vehicle for its crackle loop to be audible -- see Game#isNearBurningVehicle.
 const FIRE_AUDIO_RADIUS = 260;
+
+// How close Brian's crop-duster flyover (js/easter_eggs.js) needs to be for
+// its distant prop hum to be audible -- see Game#computePlaneProximity.
+const PLANE_AUDIO_RANGE = 560;
 
 export class Game {
   constructor(canvas, ctx) {
@@ -79,6 +90,7 @@ export class Game {
     this.cops = [];
     this.cruisers = [];
     this.alligators = [];
+    this.missions = new MissionManager();
     this.activeIndex = 0;
     this.prompt = '';
     this.minigame = null;
@@ -116,6 +128,12 @@ export class Game {
     this.toast = null;
     this.toastTimer = 0;
 
+    // In-car radio HUD banner -- station name shown briefly whenever [R]
+    // switches stations or a vehicle is boarded with the radio active (see
+    // #showRadioBanner/#updateRadioBanner and js/ui.js#drawRadioBanner).
+    this.radioBannerText = null;
+    this.radioBannerTimer = 0;
+
     // Small ground pickups -- currently just the SMG ammo clip a downed
     // VCPD officer drops (see #applyCopHit).
     this.pickups = [];
@@ -135,6 +153,14 @@ export class Game {
     // playing (see #setHorn), so repeated per-frame calls while [H] stays
     // held don't keep restarting its oscillators.
     this._hornOn = false;
+
+    // Mobile touch PAUSE button (see js/touch.js) -- freezes #update entirely
+    // while true; #render keeps drawing the frozen world underneath a
+    // "PAUSED" overlay. touchNearVehicle mirrors the on-foot [E] ENTER
+    // prompt (#updatePlaying) purely so the touch HUD can highlight its own
+    // ENTER button without recomputing findNearbyRideable a second time.
+    this.paused = false;
+    this.touchNearVehicle = false;
   }
 
   start() {
@@ -149,12 +175,20 @@ export class Game {
 
     this.update(dt);
     this.render();
+    updateTouchHUD(this);
     this.input.endFrame();
 
     requestAnimationFrame(this.loop);
   }
 
+  togglePause() {
+    if (this.state !== SceneState.PLAYING || this.endState) return;
+    this.paused = !this.paused;
+    if (this.paused) this.setHorn(false);
+  }
+
   update(dt) {
+    if (this.paused) return;
     this.updateSfx(dt);
     updateLiveStream(dt);
 
@@ -199,8 +233,22 @@ export class Game {
     const inWorld = this.state === SceneState.PLAYING && !this.endState;
     updateSiren(dt, inWorld ? this.computeSirenProximity() : 0);
     setFireActive(inWorld && this.isNearBurningVehicle());
+    updatePlaneHum(dt, inWorld ? this.computePlaneProximity() : 0);
 
     if (this.state !== SceneState.PLAYING) this.setHorn(false);
+  }
+
+  // Distance from the player (on foot or driving) to Brian's crop-duster
+  // flyover, if one is currently live -- 0 (silent, no flyover or too far)
+  // .. 1 (right underneath it), same shape as #computeSirenProximity. Feeds
+  // audio.js#updatePlaneHum every frame.
+  computePlaneProximity() {
+    const planePos = getPlanePosition();
+    if (!planePos) return 0;
+    const playerPos = this.playerTrackPoint();
+    const d = dist(playerPos.x, playerPos.y, planePos.x, planePos.y);
+    if (d >= PLANE_AUDIO_RANGE) return 0;
+    return 1 - d / PLANE_AUDIO_RANGE;
   }
 
   // Nearest live (non-exploded), actively engaging (not idly on PATROL) and
@@ -275,6 +323,7 @@ export class Game {
     this.cops = createVCPDCops(this.map);
     this.cruisers = createPoliceCruisers();
     this.alligators = createAlligators(this.map);
+    this.missions = new MissionManager();
     this.roadblock = null;
     this.roadblockCooldown = 0;
     this.bullets = [];
@@ -285,7 +334,10 @@ export class Game {
     this.resprayTimer = 0;
     this.toast = null;
     this.toastTimer = 0;
+    this.radioBannerText = null;
+    this.radioBannerTimer = 0;
     resetLiveStream();
+    resetEasterEggs();
   }
 
   get active() {
@@ -305,7 +357,7 @@ export class Game {
     }
 
     let hornActive = false;
-    const rects = this.map.getBuildingRects();
+    const rects = this.map.getBuildingRects().concat(getCalSolidRect());
     const piers = this.map.getPierRects();
     const vehicleObstacles = this.collectVehicleObstacles();
     const active = this.active;
@@ -315,14 +367,21 @@ export class Game {
     companion.updateCombat(dt);
     this.updateWeaponSwitching(active);
     this.updateToast(dt);
+    this.updateRadioBanner(dt);
 
     if (this.input.wasPressed('KeyQ')) this.switchControl();
+
+    this.touchNearVehicle = false;
 
     if (active.inVehicle) {
       const vehicle = active.inVehicle;
       const onWater = vehicle.domain === 'water';
       const respraying = this.resprayVehicle === vehicle;
       const dir = respraying ? { x: 0, y: 0 } : this.input.dirHeld();
+      // Virtual stick (js/touch.js) only steers while driving -- GAS/BRAKE
+      // are their own touch buttons, so the stick's vertical deflection is
+      // deliberately left out of throttle here.
+      if (!respraying) dir.x += getTouchStick().x;
       const throttle = -dir.y;
       const steer = dir.x;
 
@@ -375,6 +434,11 @@ export class Game {
             if (this.input.wasPressed('KeyH')) this.triggerHorn(vehicle);
             hornActive = this.input.isDown('KeyH');
 
+            if (this.input.wasPressed('KeyR')) {
+              const { label } = cycleRadioStation();
+              this.showRadioBanner(label);
+            }
+
             if (ePressed && !inPayNSpray) {
               if (onWater) this.exitBoat(vehicle);
               else this.exitVehicle(vehicle);
@@ -384,6 +448,12 @@ export class Game {
       }
     } else {
       const dir = this.input.dirHeld();
+      // Virtual stick drives full 360-degree on-foot movement/facing (see
+      // js/touch.js#getTouchStick) -- combined with keyboard rather than
+      // overriding it, so both sources just work if somehow both are live.
+      const touchStick = getTouchStick();
+      dir.x += touchStick.x;
+      dir.y += touchStick.y;
       active.updateOnFoot(dt, dir.x, dir.y, this.input.sprintHeld(), rects, piers, vehicleObstacles);
 
       if (!companion.inVehicle) {
@@ -397,6 +467,7 @@ export class Game {
       this.updatePlayerFire(active);
 
       const nearVehicle = this.findNearbyRideable(active);
+      this.touchNearVehicle = !!nearVehicle;
       const inGunShop = this.isInZone(active, this.map.getPawnShopZone());
       if (nearVehicle) {
         const verb = nearVehicle.isTraffic && !nearVehicle.bailedOut ? 'CARJACK' : (nearVehicle.locked ? 'HOTWIRE' : 'ENTER');
@@ -422,6 +493,8 @@ export class Game {
     }
 
     this.setHorn(hornActive);
+    this.missions.update(dt, this);
+    updateEasterEggs(dt, this.playerTrackPoint());
   }
 
   // True if the point (x, y) sits inside the given {x,y,w,h} zone rect --
@@ -443,6 +516,10 @@ export class Game {
     }
     for (const b of this.boats) {
       if (b === activeVehicle) b.update(dt, throttle, steer, piers);
+      // A mission-spawned pursuer (see js/missions.js#Mission2.spawnPatrolBoats)
+      // carries its own chase-steering hook instead of idling like an
+      // ordinary parked boat.
+      else if (typeof b.driveAI === 'function') b.driveAI(dt, piers);
       else b.update(dt, 0, 0, piers);
     }
 
@@ -524,11 +601,17 @@ export class Game {
     return all;
   }
 
-  // Flat list of everything a traffic car should brake for: other traffic,
-  // the story vehicles, VCPD foot patrols, every pedestrian, and either
-  // character on foot.
+  // Flat list of everything a traffic car should brake for: other traffic
+  // (moving, stopped, or angled mid-turn), the story vehicles (including
+  // the player's own, and any other parked car), the patrol VCPD cruiser
+  // pool, VCPD foot patrols, every pedestrian, and either character on
+  // foot. Used for the forward-braking cone in TrafficCar#driveAI, so
+  // leaving any live vehicle pool out of this list is what lets traffic
+  // sail straight through it instead of braking -- this used to omit
+  // `this.cruisers` (only a live Roadblock's own cruisers were included),
+  // so ordinary patrol cars went completely unnoticed by civilian traffic.
   collectTrafficObstacles() {
-    const obstacles = [...this.vehicles, ...this.traffic, ...this.cops, ...this.pedestrians];
+    const obstacles = [...this.vehicles, ...this.traffic, ...this.cruisers, ...this.cops, ...this.pedestrians];
     if (this.roadblock) obstacles.push(...this.roadblock.cruisers, ...this.roadblock.barricades);
     for (const c of this.characters) {
       if (!c.inVehicle) obstacles.push({ x: c.x, y: c.y, radius: CHAR_RADIUS });
@@ -699,33 +782,40 @@ export class Game {
     const shareA = massB / (massA + massB);
     const shareB = massA / (massA + massB);
 
-    a.x -= hit.nx * hit.depth * shareA;
-    a.y -= hit.ny * hit.depth * shareA;
-    b.x += hit.nx * hit.depth * shareB;
-    b.y += hit.ny * hit.depth * shareB;
+    // A little extra slop beyond the exact MTV depth so two OBBs that were
+    // only just touching don't land back inside each other's hitbox next
+    // frame and immediately re-trigger a fresh collision response.
+    const pushDepth = hit.depth + VEHICLE_COLLISION_SEPARATION_SLOP;
+    a.x -= hit.nx * pushDepth * shareA;
+    a.y -= hit.ny * pushDepth * shareA;
+    b.x += hit.nx * pushDepth * shareB;
+    b.y += hit.ny * pushDepth * shareB;
 
-    const relVx = b.vx - a.vx;
-    const relVy = b.vy - a.vy;
-    const impactSpeed = Math.abs(relVx * hit.nx + relVy * hit.ny);
+    // Only a vehicle actively driving INTO the other counts as a real hit --
+    // two cars separating, or just grazing past each other parallel to the
+    // contact normal, still get pushed apart above but shouldn't bounce,
+    // lose speed, spark, or take damage every frame they happen to overlap.
+    const closingSpeed = (a.vx - b.vx) * hit.nx + (a.vy - b.vy) * hit.ny;
+    if (closingSpeed <= VEHICLE_COLLISION_CLOSING_SPEED_MIN) return;
 
-    const bounce = Math.min(impactSpeed, 260) * VEHICLE_COLLISION_BOUNCE;
+    const bounce = Math.min(closingSpeed, 260) * VEHICLE_COLLISION_BOUNCE;
     a.vx -= hit.nx * bounce * shareA;
     a.vy -= hit.ny * bounce * shareA;
     b.vx += hit.nx * bounce * shareB;
     b.vy += hit.ny * bounce * shareB;
 
-    const damp = 1 - Math.min(0.6, impactSpeed * VEHICLE_COLLISION_DAMP);
+    const damp = 1 - Math.min(0.6, closingSpeed * VEHICLE_COLLISION_DAMP);
     a.speed *= damp;
     b.speed *= damp;
 
-    if (impactSpeed <= VEHICLE_COLLISION_DAMAGE_THRESHOLD) return;
+    if (closingSpeed <= VEHICLE_COLLISION_DAMAGE_THRESHOLD) return;
     const now = this.time;
     if (now - (a._lastCollisionTime ?? -999) < VEHICLE_COLLISION_FX_COOLDOWN
       || now - (b._lastCollisionTime ?? -999) < VEHICLE_COLLISION_FX_COOLDOWN) return;
     a._lastCollisionTime = now;
     b._lastCollisionTime = now;
 
-    const dmg = (impactSpeed - VEHICLE_COLLISION_DAMAGE_THRESHOLD) * VEHICLE_COLLISION_DAMAGE_SCALE;
+    const dmg = (closingSpeed - VEHICLE_COLLISION_DAMAGE_THRESHOLD) * VEHICLE_COLLISION_DAMAGE_SCALE;
     a.takeDamage(dmg * shareB);
     b.takeDamage(dmg * shareA);
 
@@ -976,6 +1066,7 @@ export class Game {
   // Runs before the blast-damage pass above, so whoever bails still eats
   // the explosion from right beside the wreck instead of escaping it for free.
   ejectVehicleOccupants(v) {
+    if (this.active.inVehicle === v) exitVehicleRadio();
     const onWater = v.domain === 'water';
     const landing = onWater ? this.findNearestShorePoint(v.x, v.y) : null;
     const side = onWater ? 0 : -Math.sin(v.angle);
@@ -1659,6 +1750,17 @@ export class Game {
     if (this.toastTimer <= 0) this.toast = null;
   }
 
+  showRadioBanner(label) {
+    this.radioBannerText = label;
+    this.radioBannerTimer = RADIO_BANNER_DURATION;
+  }
+
+  updateRadioBanner(dt) {
+    if (this.radioBannerTimer <= 0) return;
+    this.radioBannerTimer -= dt;
+    if (this.radioBannerTimer <= 0) this.radioBannerText = null;
+  }
+
   spawnSprayCloud(x, y) {
     this.effects.push({
       type: 'spray',
@@ -1867,6 +1969,7 @@ export class Game {
     this.endState = null;
     this.wantedStars = 0;
     this.wantedClearTimer = 0;
+    exitVehicleRadio();
 
     const landmarkId = wasBusted ? 'police' : 'hospital';
     const building = this.map.buildings.find((b) => b.landmark && b.landmark.id === landmarkId);
@@ -1995,6 +2098,9 @@ export class Game {
     // nowhere a land unit can walk to. Step straight aboard instead of
     // walking a route that doesn't exist.
     if (vehicle.domain === 'water') companion.finalizeBoarding();
+
+    const { label } = enterVehicleRadio();
+    this.showRadioBanner(label);
   }
 
   exitVehicle(vehicle) {
@@ -2022,6 +2128,7 @@ export class Game {
 
     vehicle.driver = null;
     vehicle.passenger = null;
+    exitVehicleRadio();
   }
 
   // Boats disembark onto the nearest pier or shoreline point instead of a
@@ -2051,6 +2158,7 @@ export class Game {
 
     boat.driver = null;
     boat.passenger = null;
+    exitVehicleRadio();
   }
 
   switchControl() {
@@ -2072,14 +2180,15 @@ export class Game {
 
     switch (this.state) {
       case SceneState.TITLE:
-        drawTitleScreen(ctx, this.time);
+        drawTitleScreen(ctx, this.time, isTouchDevice());
         break;
       case SceneState.CHAR_SELECT:
-        drawCharSelect(ctx, this.selectedChar, this.time);
+        drawCharSelect(ctx, this.selectedChar, this.time, isTouchDevice());
         break;
       case SceneState.PLAYING:
         this.renderWorld();
         drawHUD(ctx, this);
+        if (this.paused) drawPauseOverlay(ctx);
         break;
       case SceneState.KEY_CLONER:
         this.renderWorld();
@@ -2095,8 +2204,10 @@ export class Game {
     ctx.save();
     this.camera.applyTransform(ctx);
     this.map.draw(ctx, this.time);
+    drawCalHampton(ctx, this.time);
     this.drawBloodSplatters(ctx);
     this.drawPickups(ctx);
+    this.missions.drawWorld(ctx);
 
     const entities = [
       ...this.vehicles,
@@ -2124,6 +2235,7 @@ export class Game {
 
     this.drawEffects(ctx);
     this.drawBullets(ctx);
+    drawPlaneFlyover(ctx, this.time);
 
     ctx.restore();
 
@@ -2144,6 +2256,7 @@ export class Game {
       ? { x: this.active.inVehicle.x, y: this.active.inVehicle.y }
       : { x: this.active.x, y: this.active.y };
     this.map.drawMinimap(ctx, activePos, [...this.vehicles, ...this.traffic, ...this.cruisers], this.boats, 76);
+    drawMissionMinimapBlip(ctx, this.missions, 76);
 
     drawLiveStream(ctx);
 

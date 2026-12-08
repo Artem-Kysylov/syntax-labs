@@ -284,11 +284,18 @@ export const TRAFFIC_TURN_SLOWDOWN_DIST = 70;
 export const TRAFFIC_INTERSECTION_HOLD_DIST = 46;
 export const TRAFFIC_INTERSECTION_RADIUS = 40;
 // Deadlock recovery: a car sitting below STUCK_SPEED for longer than
-// STUCK_TIME creeps forward at CREEP_FACTOR of its cruise speed regardless
-// of yields/braking, so queued or mutually-yielding traffic never freezes.
-export const TRAFFIC_STUCK_SPEED = 6;
-export const TRAFFIC_STUCK_TIME = 2.5;
-export const TRAFFIC_STUCK_CREEP_FACTOR = 0.2;
+// STUCK_TIME briefly reverses, steering toward whichever side it picked when
+// the maneuver started, regardless of yields/braking -- so two cars wedged
+// bumper-to-bumper (a mutual yield, a head-on queue, a nose-to-tail shove)
+// never freeze there permanently. A car this stuck that's also far enough
+// from the player to be off-screen gets recycled instead (see
+// Game#maybeRecycleTraffic) rather than visibly three-point-turning out of
+// a jam nobody's watching.
+export const TRAFFIC_STUCK_SPEED = 15;
+export const TRAFFIC_STUCK_TIME = 2.2;
+export const TRAFFIC_UNSTUCK_DURATION = 0.9;
+export const TRAFFIC_UNSTUCK_REVERSE_FACTOR = 0.35;
+export const TRAFFIC_UNSTUCK_STEER_OFFSET = 26;
 export const HONK_RADIUS = 260;
 
 // ---------------------------------------------------------------------
@@ -525,6 +532,17 @@ export const VEHICLE_COLLISION_DAMAGE_THRESHOLD = 70;
 export const VEHICLE_COLLISION_DAMAGE_SCALE = 0.09;
 export const VEHICLE_COLLISION_FX_COOLDOWN = 0.35;
 
+// Extra push-apart beyond the exact MTV depth, so two OBBs that were only
+// just touching (near-zero overlap) don't land back inside each other's
+// hitbox next frame and immediately re-trigger a fresh collision response.
+export const VEHICLE_COLLISION_SEPARATION_SLOP = 1.5;
+// Bounce/damp/damage/FX only fire when the pair is actually closing (driving
+// into each other) faster than this, in px/s -- two vehicles separating, or
+// just grazing past each other parallel to the contact normal, still get
+// pushed apart above but shouldn't bounce, lose speed, spark, or take damage
+// every single frame they happen to still overlap by a hair.
+export const VEHICLE_COLLISION_CLOSING_SPEED_MIN = 15;
+
 // Progressive damage feedback, both purely cosmetic until VEHICLE_BURN_
 // HP_FRACTION: a light gray wisp of hood smoke kicks in first, as an early
 // "you're hurting it" read, well before the real warning stage.
@@ -562,6 +580,12 @@ export const GUNSHOP_ZONE_H = 60;
 export const KEVLAR_MAX = 100;
 
 export const TOAST_DURATION = 2.2;
+
+// How long the top-center radio station HUD banner stays visible (fading
+// out over its last RADIO_BANNER_FADE seconds) after [R] switches stations
+// or a vehicle is boarded with the radio active -- see js/ui.js#drawRadioBanner.
+export const RADIO_BANNER_DURATION = 3.0;
+export const RADIO_BANNER_FADE = 0.6;
 
 // Coastal alligators -- bask/patrol slowly within their stretch of
 // sand/quay until any human (player, companion, or a pursuing cop) wanders

@@ -1,6 +1,6 @@
 // Grand Bit Auto VI :: title screen, character select, and HUD overlays
 
-import { CANVAS_WIDTH, CANVAS_HEIGHT, CHARACTERS, WANTED_MAX_STARS, WEAPONS } from './constants.js';
+import { CANVAS_WIDTH, CANVAS_HEIGHT, CHARACTERS, WANTED_MAX_STARS, WEAPONS, RADIO_BANNER_FADE } from './constants.js';
 import { drawGlow, clamp } from './utils.js';
 import { SPRITE_FRAMES, drawSpriteFrame, isSheetReady } from './sprites.js';
 import { isMuted } from './audio.js';
@@ -94,7 +94,7 @@ function drawPortrait(ctx, def, x, y, scale) {
   ctx.restore();
 }
 
-export function drawTitleScreen(ctx, time) {
+export function drawTitleScreen(ctx, time, isTouch = false) {
   ctx.fillStyle = '#0c0718';
   ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
 
@@ -131,7 +131,7 @@ export function drawTitleScreen(ctx, time) {
     ctx.textAlign = 'center';
     ctx.font = '16px "Press Start 2P", monospace';
     ctx.fillStyle = '#ffffff';
-    ctx.fillText('PRESS START', CANVAS_WIDTH / 2, CANVAS_HEIGHT * 0.72);
+    ctx.fillText(isTouch ? 'TAP TO START' : 'PRESS START', CANVAS_WIDTH / 2, CANVAS_HEIGHT * 0.72);
     ctx.restore();
   }
 
@@ -139,12 +139,12 @@ export function drawTitleScreen(ctx, time) {
   ctx.textAlign = 'center';
   ctx.font = '8px "Press Start 2P", monospace';
   ctx.fillStyle = '#9a8fc0';
-  ctx.fillText('[ENTER] OR [SPACE]', CANVAS_WIDTH / 2, CANVAS_HEIGHT * 0.72 + 26);
+  if (!isTouch) ctx.fillText('[ENTER] OR [SPACE]', CANVAS_WIDTH / 2, CANVAS_HEIGHT * 0.72 + 26);
   ctx.fillText('VICE DISTRICT -- PHASE 1', CANVAS_WIDTH / 2, CANVAS_HEIGHT - 24);
   ctx.restore();
 }
 
-export function drawCharSelect(ctx, selectedIndex, time) {
+export function drawCharSelect(ctx, selectedIndex, time, isTouch = false) {
   ctx.fillStyle = '#0c0718';
   ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
 
@@ -208,7 +208,11 @@ export function drawCharSelect(ctx, selectedIndex, time) {
   ctx.textAlign = 'center';
   ctx.font = '9px "Press Start 2P", monospace';
   ctx.fillStyle = '#cfcfe0';
-  ctx.fillText('[A/D] OR [ARROWS] TO CHOOSE   --   [ENTER] TO CONFIRM', CANVAS_WIDTH / 2, CANVAS_HEIGHT - 36);
+  ctx.fillText(
+    isTouch ? 'TAP A DRIVER TO START' : '[A/D] OR [ARROWS] TO CHOOSE   --   [ENTER] TO CONFIRM',
+    CANVAS_WIDTH / 2,
+    CANVAS_HEIGHT - 36
+  );
   const other = defs[1 - selectedIndex];
   ctx.fillStyle = '#9a8fc0';
   ctx.fillText(`${other.name} WILL RIDE SHOTGUN AS YOUR AI PARTNER`, CANVAS_WIDTH / 2, CANVAS_HEIGHT - 16);
@@ -416,6 +420,26 @@ function drawEndStateOverlay(ctx, game) {
   ctx.restore();
 }
 
+// Full-screen "PAUSED" overlay -- shown while game.paused is true (toggled
+// by the touch PAUSE button; see js/touch.js and js/game.js#togglePause).
+export function drawPauseOverlay(ctx) {
+  ctx.save();
+  ctx.fillStyle = 'rgba(4,2,10,0.75)';
+  ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+
+  ctx.textAlign = 'center';
+  ctx.font = '28px "Press Start 2P", monospace';
+  ctx.fillStyle = '#ff2bd6';
+  ctx.fillText('PAUSED', CANVAS_WIDTH / 2 + 2, CANVAS_HEIGHT / 2 + 2);
+  ctx.fillStyle = '#00eaff';
+  ctx.fillText('PAUSED', CANVAS_WIDTH / 2, CANVAS_HEIGHT / 2);
+
+  ctx.font = '9px "Press Start 2P", monospace';
+  ctx.fillStyle = '#cfcfe0';
+  ctx.fillText('TAP THE PAUSE BUTTON TO RESUME', CANVAS_WIDTH / 2, CANVAS_HEIGHT / 2 + 34);
+  ctx.restore();
+}
+
 // Brief confirmation banner -- "VEHICLE RESPRAYED!", "GEARED UP!" -- fading
 // out over its last half-second.
 function drawToast(ctx, game) {
@@ -434,6 +458,137 @@ function drawToast(ctx, game) {
   ctx.strokeRect(CANVAS_WIDTH / 2 - w / 2, y, w, 30);
   ctx.fillStyle = '#2bff8f';
   ctx.fillText(game.toast, CANVAS_WIDTH / 2, y + 20);
+  ctx.restore();
+}
+
+// Top-center Vice City-style neon radio banner -- shown for
+// RADIO_BANNER_DURATION seconds (game.radioBannerTimer, ticked down in
+// Game#updateRadioBanner) whenever [R] switches stations or a vehicle is
+// boarded with the radio active. Station names get the same layered
+// cyan/magenta drop-shadow treatment as the title screen logo; RADIO OFF
+// reads in a single muted grey instead. Fades out over its last
+// RADIO_BANNER_FADE seconds.
+function drawRadioBanner(ctx, game) {
+  if (!game.radioBannerText || game.radioBannerTimer <= 0) return;
+  const text = game.radioBannerText;
+  const isOff = text === 'RADIO OFF';
+  const alpha = clamp(game.radioBannerTimer / RADIO_BANNER_FADE, 0, 1);
+
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.textAlign = 'center';
+  ctx.font = '13px "Press Start 2P", monospace';
+  const w = ctx.measureText(text).width + 56;
+  const h = 34;
+  const x0 = CANVAS_WIDTH / 2 - w / 2;
+  const y0 = 46;
+
+  ctx.fillStyle = 'rgba(10,8,20,0.82)';
+  ctx.fillRect(x0, y0, w, h);
+  ctx.strokeStyle = isOff ? '#5a5570' : '#00eaff';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(x0, y0, w, h);
+
+  const textY = y0 + h / 2 + 5;
+  if (isOff) {
+    ctx.fillStyle = '#8a86a0';
+    ctx.fillText(text, CANVAS_WIDTH / 2, textY);
+  } else {
+    ctx.fillStyle = '#ff2bd6';
+    ctx.fillText(text, CANVAS_WIDTH / 2 + 2, textY + 2);
+    ctx.fillStyle = '#00eaff';
+    ctx.fillText(text, CANVAS_WIDTH / 2, textY);
+  }
+  ctx.font = '6px "Press Start 2P", monospace';
+  ctx.fillStyle = isOff ? '#5a5570' : '#ffcc00';
+  ctx.fillText(isOff ? '-- SILENCE --' : '>> ON AIR <<', CANVAS_WIDTH / 2, y0 + h + 11);
+  ctx.restore();
+}
+
+// Concise top-left mission objective line + cash counter, stacked just
+// below the character/HP HUD box -- both size themselves to their own text
+// (same "measure then box" pattern as the bottom prompt/toast) rather than
+// fighting the HP box's fixed width.
+function drawMissionHUD(ctx, missions) {
+  const y0 = 10 + 108 + 6;
+  ctx.save();
+  ctx.textAlign = 'left';
+
+  const cashText = `$${(missions.cash || 0).toLocaleString('en-US')}`;
+  ctx.font = '8px "Press Start 2P", monospace';
+  const cashW = ctx.measureText(cashText).width + 24;
+  ctx.fillStyle = 'rgba(10,8,20,0.7)';
+  ctx.fillRect(10, y0, cashW, 24);
+  ctx.strokeStyle = '#ffcc00';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(10, y0, cashW, 24);
+  ctx.fillStyle = '#ffcc00';
+  ctx.fillText(cashText, 22, y0 + 16);
+
+  // Mission countdown (e.g. Mission 2's 75s bay run) -- stacks beside the
+  // cash box on the same row, only shown while the current mission exposes
+  // a timeRemaining field (see js/missions.js#MissionManager.getTimerText).
+  const timerText = missions.getTimerText();
+  if (timerText) {
+    const timerX = 10 + cashW + 8;
+    const label = `TIME: ${timerText}`;
+    const urgent = missions.isTimerUrgent();
+    const color = urgent ? '#ff3b3b' : '#00eaff';
+    ctx.font = '8px "Press Start 2P", monospace';
+    const timerW = ctx.measureText(label).width + 24;
+    ctx.fillStyle = 'rgba(10,8,20,0.7)';
+    ctx.fillRect(timerX, y0, timerW, 24);
+    ctx.strokeStyle = color;
+    ctx.strokeRect(timerX, y0, timerW, 24);
+    ctx.fillStyle = color;
+    ctx.fillText(label, timerX + 12, y0 + 16);
+  }
+
+  const objective = missions.getObjectiveText();
+  if (objective) {
+    const objY = y0 + 24 + 6;
+    ctx.font = '7px "Press Start 2P", monospace';
+    const objW = ctx.measureText(objective).width + 20;
+    ctx.fillStyle = 'rgba(10,8,20,0.7)';
+    ctx.fillRect(10, objY, objW, 22);
+    ctx.strokeStyle = '#ff2bd6';
+    ctx.strokeRect(10, objY, objW, 22);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(objective, 18, objY + 15);
+  }
+  ctx.restore();
+}
+
+// Retro "MISSION PASSED! +$X" / "MISSION FAILED" banner -- shown full-screen
+// while missions.banner is live (see js/missions.js#MissionManager.showBanner),
+// fading in and out over its edges rather than popping in solid. Sits in the
+// lower third of the screen (rather than dead-center) so a FAILED banner
+// triggered by a bust/wasted stacks cleanly below that overlay's own
+// dead-center "BUSTED!"/"WASTED!" text (see drawEndStateOverlay) instead of
+// overlapping it illegibly.
+function drawMissionBanner(ctx, missions) {
+  const b = missions.banner;
+  if (!b) return;
+  const alpha = Math.max(0, Math.min(1, Math.min(b.timer, b.total - b.timer) / 0.4));
+  const y = CANVAS_HEIGHT * 0.72;
+
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.fillStyle = 'rgba(4,2,10,0.6)';
+  ctx.fillRect(0, y - 30, CANVAS_WIDTH, b.sub ? 76 : 56);
+
+  ctx.textAlign = 'center';
+  ctx.font = '16px "Press Start 2P", monospace';
+  ctx.fillStyle = b.color;
+  ctx.fillText(b.title, CANVAS_WIDTH / 2 + 2, y + 2);
+  ctx.fillStyle = '#ffffff';
+  ctx.fillText(b.title, CANVAS_WIDTH / 2, y);
+
+  if (b.sub) {
+    ctx.font = '9px "Press Start 2P", monospace';
+    ctx.fillStyle = '#cfcfe0';
+    ctx.fillText(b.sub, CANVAS_WIDTH / 2, y + 26);
+  }
   ctx.restore();
 }
 
@@ -472,9 +627,9 @@ export function drawHUD(ctx, game) {
   ctx.font = '6px "Press Start 2P", monospace';
   ctx.fillStyle = '#ffcc00';
   ctx.fillText(active.def.perks[0], textX, 52);
-  ctx.font = '8px "Press Start 2P", monospace';
+  ctx.font = '7px "Press Start 2P", monospace';
   ctx.fillStyle = '#ffffff';
-  ctx.fillText('[Q] SWITCH  [TAB] WEAPON', textX, 68);
+  ctx.fillText('[Q]SWITCH [TAB]WEAPON [R]RADIO', textX, 68);
 
   // HP bar -- green above half, amber under half, red critical.
   const barX = 16;
@@ -524,7 +679,10 @@ export function drawHUD(ctx, game) {
 
   drawWantedStars(ctx, game);
   drawWeaponHUD(ctx, game);
+  drawMissionHUD(ctx, game.missions);
   drawToast(ctx, game);
+  drawRadioBanner(ctx, game);
   drawSfxToggle(ctx, isMuted());
   if (game.endState) drawEndStateOverlay(ctx, game);
+  drawMissionBanner(ctx, game.missions);
 }

@@ -97,3 +97,121 @@ export function drawSpriteFrame(ctx, charId, frame, dx, dy, dw, dh) {
   ctx.drawImage(img, frame.x, frame.y, frame.w, frame.h, dx, dy, dw, dh);
   return true;
 }
+
+// ---------------------------------------------------------------------
+// Brian's crop duster -- 100% procedural top-down 8-bit bush plane for the
+// GTA6-style flyover Easter egg (see js/easter_eggs.js). No external asset:
+// every part below is a plain fillRect/arc "pixel block" under the same
+// translate+rotate convention Vehicle#draw already uses for cars/boats,
+// just oriented nose-along-+x so `angle` is the plane's real heading.
+// ---------------------------------------------------------------------
+const PLANE_WHITE = '#ffffff';
+const PLANE_BLUE = '#38bdf8';
+const PLANE_BLUE_DARK = '#0284c7';
+const PLANE_OUTLINE = '#101826';
+const PLANE_GLASS = '#132233';
+
+const PLANE_LENGTH = 46;
+const PLANE_WINGSPAN = 56;
+const PLANE_BODY_W = 6;
+
+// Draws the plane's silhouette in local (unrotated, nose-at-+x) space.
+// `shadow` collapses every part to one flat dark translucent blob (no
+// stripes/outline/glass/prop detail) for the ground-shadow pass.
+function paintCropDuster(ctx, time, shadow) {
+  const L = PLANE_LENGTH;
+  const W = PLANE_WINGSPAN;
+  const bodyW = PLANE_BODY_W;
+
+  if (shadow) {
+    ctx.fillStyle = 'rgba(4, 5, 10, 0.4)';
+    ctx.fillRect(-L / 2, -bodyW / 2, L, bodyW);
+    ctx.fillRect(-6, -W / 2, 12, W);
+    ctx.fillRect(-L / 2 + 2, -W * 0.2, 8, W * 0.4);
+    return;
+  }
+
+  // Main (high-mounted) wings, set a little ahead of center, with
+  // sky-blue wingtip accents.
+  ctx.fillStyle = PLANE_WHITE;
+  ctx.fillRect(-6, -W / 2, 12, W);
+  ctx.fillStyle = PLANE_BLUE;
+  ctx.fillRect(-6, -W / 2, 12, 7);
+  ctx.fillRect(-6, W / 2 - 7, 12, 7);
+  ctx.strokeStyle = PLANE_OUTLINE;
+  ctx.lineWidth = 1;
+  ctx.strokeRect(-6, -W / 2, 12, W);
+
+  // Fuselage, tapering to a nose point.
+  ctx.fillStyle = PLANE_WHITE;
+  ctx.fillRect(-L / 2, -bodyW / 2, L, bodyW);
+  ctx.beginPath();
+  ctx.moveTo(L / 2, -bodyW / 2);
+  ctx.lineTo(L / 2 + 6, 0);
+  ctx.lineTo(L / 2, bodyW / 2);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeRect(-L / 2, -bodyW / 2, L, bodyW);
+
+  // Sky-blue fuselage stripe.
+  ctx.fillStyle = PLANE_BLUE_DARK;
+  ctx.fillRect(-L / 2 + 3, -1.5, L - 6, 3);
+
+  // Dark tinted cockpit windshield.
+  ctx.fillStyle = PLANE_GLASS;
+  ctx.fillRect(L * 0.08, -2.5, 7, 5);
+
+  // Tailplane (horizontal stabilizer) with its own blue tip accents.
+  const tW = W * 0.4;
+  ctx.fillStyle = PLANE_WHITE;
+  ctx.fillRect(-L / 2 - 1, -tW / 2, 7, tW);
+  ctx.fillStyle = PLANE_BLUE;
+  ctx.fillRect(-L / 2 - 1, -tW / 2, 7, 4);
+  ctx.fillRect(-L / 2 - 1, tW / 2 - 4, 7, 4);
+  ctx.strokeStyle = PLANE_OUTLINE;
+  ctx.strokeRect(-L / 2 - 1, -tW / 2, 7, tW);
+
+  // Vertical tail fin -- from directly above, just a small sliver past
+  // the fuselage tail.
+  ctx.fillStyle = PLANE_BLUE_DARK;
+  ctx.fillRect(-L / 2 - 4, -2, 4, 4);
+
+  // Nose hub + animated 2-frame propeller blur (thin cross <-> blurred disc).
+  ctx.fillStyle = PLANE_OUTLINE;
+  ctx.beginPath();
+  ctx.arc(L / 2 + 2, 0, 2.4, 0, Math.PI * 2);
+  ctx.fill();
+
+  const spinFrame = Math.floor(time * 14) % 2;
+  if (spinFrame === 0) {
+    ctx.strokeStyle = 'rgba(210,216,224,0.85)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(L / 2 + 2, -7);
+    ctx.lineTo(L / 2 + 2, 7);
+    ctx.stroke();
+  } else {
+    ctx.fillStyle = 'rgba(210,216,224,0.5)';
+    ctx.beginPath();
+    ctx.ellipse(L / 2 + 2, 0, 2, 7, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+export function drawCropDuster(ctx, x, y, angle, time, scale = 1) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(angle);
+  if (scale !== 1) ctx.scale(scale, scale);
+  paintCropDuster(ctx, time, false);
+  ctx.restore();
+}
+
+export function drawCropDusterShadow(ctx, x, y, angle, time, scale = 1) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(angle);
+  if (scale !== 1) ctx.scale(scale, scale);
+  paintCropDuster(ctx, time, true);
+  ctx.restore();
+}

@@ -7,7 +7,8 @@ import {
   TRAFFIC_COUNT, TRAFFIC_VEHICLE_TYPE_IDS, TRAFFIC_CRUISE_MIN, TRAFFIC_CRUISE_MAX,
   TRAFFIC_RECYCLE_DIST, TRAFFIC_BRAKE_LOOKAHEAD, TRAFFIC_BRAKE_CONE_SPREAD, TRAFFIC_TURN_SLOWDOWN_DIST,
   TRAFFIC_INTERSECTION_HOLD_DIST, TRAFFIC_INTERSECTION_RADIUS,
-  TRAFFIC_STUCK_SPEED, TRAFFIC_STUCK_TIME, TRAFFIC_STUCK_CREEP_FACTOR,
+  TRAFFIC_STUCK_SPEED, TRAFFIC_STUCK_TIME, TRAFFIC_UNSTUCK_DURATION,
+  TRAFFIC_UNSTUCK_REVERSE_FACTOR, TRAFFIC_UNSTUCK_STEER_OFFSET,
   CRUISER_COUNT, CRUISER_ENGAGE_DIST, CRUISER_CHASE_THROTTLE, CRUISER_SIREN_MIN_STARS,
   CRUISER_DISABLED_TIME,
   VEHICLE_DEFAULT_HP, CRASH_SPEED_THRESHOLD, CRASH_DAMAGE_SCALE, RESPRAY_COLORS,
@@ -602,6 +603,12 @@ export class TrafficCar extends Vehicle {
     this.cruiseFactor = randRange(TRAFFIC_CRUISE_MIN, TRAFFIC_CRUISE_MAX);
     this.panicBrakeTimer = 0;
     this.stuckTimer = 0;
+    // Deadlock-recovery reverse/steer-clear maneuver -- see the stuck check
+    // near the end of #driveAI. unstuckSteerSign picks a side (once, when
+    // the maneuver starts) so the reverse arc actually clears away from
+    // whatever's blocking instead of backing straight into it again.
+    this.unstuckTimer = 0;
+    this.unstuckSteerSign = 1;
     this.syncToPath(true);
   }
 
@@ -653,11 +660,16 @@ export class TrafficCar extends Vehicle {
       return;
     }
     const { dirX, dirY, segLen, offX, offY } = this.syncToPath(false);
-    this.offsetX = smoothFollow(this.offsetX, offX, dt, 6);
-    this.offsetY = smoothFollow(this.offsetY, offY, dt, 6);
-
     const rightX = -dirY;
     const rightY = dirX;
+
+    // While the unstuck maneuver below is reversing this car out of a jam,
+    // bias the lane-follow offset sideways (toward unstuckSteerSign) too, so
+    // it actually steers clear of whatever it backed away from instead of
+    // retracing the exact same line it got wedged on.
+    const unstuckLateral = this.unstuckTimer > 0 ? TRAFFIC_UNSTUCK_STEER_OFFSET * this.unstuckSteerSign : 0;
+    this.offsetX = smoothFollow(this.offsetX, offX + rightX * unstuckLateral, dt, 6);
+    this.offsetY = smoothFollow(this.offsetY, offY + rightY * unstuckLateral, dt, 6);
 
     let targetSpeed = this.def.maxSpeed * this.cruiseFactor;
 
@@ -699,21 +711,38 @@ export class TrafficCar extends Vehicle {
     }
 
     // Deadlock recovery: stopped-or-near-stopped for too long (queued
-    // traffic, a mutual yield, two cars wedged together) creeps forward
-    // regardless of the above, so an intersection never jams permanently.
-    if (Math.abs(this.speed) < TRAFFIC_STUCK_SPEED) {
+    // traffic, a mutual yield, two cars wedged bumper-to-bumper) briefly
+    // reverses and steers clear regardless of the above -- even a panic
+    // brake -- so a jam never stays wedged there permanently. Once
+    // stuckTimer crosses TRAFFIC_STUCK_TIME, unstuckTimer takes over and
+    // overrides targetSpeed every frame of the maneuver; when it runs out,
+    // normal path-following resumes and stuckTimer starts counting fresh.
+    // A car still stuck but far enough off-screen gets recycled instead
+    // (see Game#maybeRecycleTraffic) rather than visibly three-point-
+    // turning out of a jam nobody's watching.
+    if (this.unstuckTimer > 0) {
+      this.unstuckTimer -= dt;
+      targetSpeed = -this.def.maxSpeed * TRAFFIC_UNSTUCK_REVERSE_FACTOR;
+    } else if (Math.abs(this.speed) < TRAFFIC_STUCK_SPEED) {
       this.stuckTimer += dt;
+      if (this.stuckTimer > TRAFFIC_STUCK_TIME) {
+        this.unstuckTimer = TRAFFIC_UNSTUCK_DURATION;
+        this.unstuckSteerSign = Math.random() < 0.5 ? -1 : 1;
+        this.stuckTimer = 0;
+        targetSpeed = -this.def.maxSpeed * TRAFFIC_UNSTUCK_REVERSE_FACTOR;
+      }
     } else {
       this.stuckTimer = 0;
     }
-    if (this.stuckTimer > TRAFFIC_STUCK_TIME) {
-      targetSpeed = Math.max(targetSpeed, this.def.maxSpeed * TRAFFIC_STUCK_CREEP_FACTOR);
-    }
 
-    this.speed = smoothFollow(this.speed, Math.max(targetSpeed, 0), dt, targetSpeed < this.speed ? 5 : 2.2);
+    // Only the unstuck maneuver ever asks for negative targetSpeed, so the
+    // floor below only actually opens up while it's running -- every other
+    // path still can't go below a dead stop, same as before.
+    const speedFloor = this.unstuckTimer > 0 ? -this.def.maxSpeed : 0;
+    this.speed = smoothFollow(this.speed, Math.max(targetSpeed, speedFloor), dt, targetSpeed < this.speed ? 5 : 2.2);
     this.braking = targetSpeed < this.speed - 8;
 
-    this.travel += Math.max(this.speed, 0) * dt;
+    this.travel += this.speed * dt;
     if (this.travel >= segLen) {
       // Carry the overshoot onto the new edge instead of snapping to 0, so
       // speed reads continuously through the turn instead of stuttering.
@@ -1190,6 +1219,7 @@ export function respawnTrafficCar(car, playerPos) {
   car.bailedOut = false;
   car.panicBrakeTimer = 0;
   car.stuckTimer = 0;
+  car.unstuckTimer = 0;
   car.locked = car.def.locked;
   car.driver = null;
   car.passenger = null;

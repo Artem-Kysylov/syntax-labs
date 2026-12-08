@@ -13,6 +13,36 @@
 <body>
   <div id="game-stage">
     <canvas id="game-canvas" width="1200" height="750" tabindex="0"></canvas>
+    <!-- Mobile touch controls (js/touch.js) -- hidden by default, revealed
+         (and only ever revealed) once JS confirms a real touchscreen, so
+         desktop play never sees any of this. -->
+    <div id="touch-controls" hidden>
+      <div class="touch-stick-zone" id="touch-stick-zone">
+        <div class="touch-stick-ring"></div>
+        <div class="touch-stick-nub" id="touch-stick-nub"></div>
+      </div>
+
+      <div class="touch-actions touch-actions-onfoot" id="touch-actions-onfoot">
+        <button type="button" class="touch-btn touch-btn-fire" id="touch-btn-fire" aria-label="Fire weapon">FIRE</button>
+        <button type="button" class="touch-btn touch-btn-weapon" id="touch-btn-weapon" aria-label="Cycle weapon">WPN</button>
+        <button type="button" class="touch-btn touch-btn-enter" id="touch-btn-enter" aria-label="Enter nearby vehicle">[E]</button>
+      </div>
+
+      <div class="touch-actions touch-actions-vehicle" id="touch-actions-vehicle" hidden>
+        <button type="button" class="touch-btn touch-btn-gas" id="touch-btn-gas" aria-label="Gas">GAS</button>
+        <button type="button" class="touch-btn touch-btn-radio" id="touch-btn-radio" aria-label="Cycle radio station">[R]</button>
+        <button type="button" class="touch-btn touch-btn-brake" id="touch-btn-brake" aria-label="Brake or reverse">BRK</button>
+        <button type="button" class="touch-btn touch-btn-exit" id="touch-btn-exit" aria-label="Exit vehicle">[E]</button>
+      </div>
+
+      <div class="touch-util" id="touch-util">
+        <button type="button" class="touch-util-btn" id="touch-btn-mute" aria-label="Toggle mute">&#128266;</button>
+        <button type="button" class="touch-util-btn" id="touch-btn-pause" aria-label="Pause">&#9208;</button>
+      </div>
+    </div>
+    <div id="orientation-overlay">
+      <p>ROTATE TO<br />LANDSCAPE <span class="orientation-icon">&#128241;</span></p>
+    </div>
   </div>
   <script type="module" src="./js/sprites.js"></script>
   <script type="module" src="./js/main.js"></script>

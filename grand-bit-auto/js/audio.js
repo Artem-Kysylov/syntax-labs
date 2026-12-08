@@ -1,14 +1,17 @@
-// Grand Bit Auto VI :: procedural 8-bit Web Audio SFX engine
+// Grand Bit Auto VI :: procedural 8-bit Web Audio SFX engine + in-car radio
 //
-// Zero external .wav/.mp3 assets -- every sound here is synthesized at call
-// time from oscillators (square/sawtooth/triangle) and a shared white-noise
-// buffer, run through short gain/frequency envelopes for a crisp NES/GameBoy
-// read. One AudioContext for the whole game, unlocked on the first real user
-// gesture (click or keydown), with a single master gain node every sound
-// routes through so the [M] mute toggle silences everything at once.
+// Zero external .wav/.mp3 assets for SFX -- every sound in the first half of
+// this file is synthesized at call time from oscillators (square/sawtooth/
+// triangle) and a shared white-noise buffer, run through short gain/frequency
+// envelopes for a crisp NES/GameBoy read. One AudioContext for the whole
+// game, unlocked on the first real user gesture (click or keydown), with a
+// single master gain node every sound (SFX AND radio music) routes through
+// so the [M] mute toggle silences everything at once.
 //
-// Scope: SFX only (this pass). Background music/radio stations are a later
-// batch -- see the index.html integration note in the PR description.
+// The 3-station in-car radio (bottom of this file) is the one place real
+// .mp3 assets come in -- converted 8-bit tracks under ./assets/music/,
+// played back through <audio> elements piped into the same masterGain via a
+// dedicated musicGain node so SFX stay crisp and clearly audible over it.
 
 let ctx = null;
 let masterGain = null;
@@ -41,9 +44,14 @@ function unlock() {
 // before any user interaction, so a plain `new AudioContext()` on module
 // load would sit permanently suspended. These listeners stay attached (not
 // `{ once: true }`) so a context that gets re-suspended (tab backgrounded,
-// etc.) comes back on the very next click/keydown too.
+// etc.) comes back on the very next click/keydown/tap too. touchstart is
+// listed separately (rather than relying on the synthetic pointerdown it
+// usually also fires) because iOS Safari's AudioContext.resume() only
+// reliably takes effect when called synchronously inside a *real* touch
+// gesture callback -- it can silently no-op from one dispatched a tick late.
 window.addEventListener('pointerdown', unlock);
 window.addEventListener('keydown', unlock);
+window.addEventListener('touchstart', unlock, { passive: true });
 
 // Single shared 1s white-noise buffer, generated once and looped/sliced by
 // every noise-based SFX below (pistol/smg bursts, explosion boom, fire
@@ -260,6 +268,29 @@ export function playError() {
   tone(c, { freq: 128, freqEnd: 80, type: 'square', duration: 0.26, gain: 0.16 });
 }
 
+// Bright ascending 5-note arpeggio into a held high triangle -- a mission
+// successfully completed (see js/missions.js#MissionManager.completeMission).
+export function playMissionPassed() {
+  const c = ensureContext();
+  if (!c) return;
+  const notes = [523, 659, 784, 1046, 1318];
+  notes.forEach((freq, i) => {
+    tone(c, { freq, type: 'square', duration: 0.16, gain: 0.22, delay: i * 0.09 });
+  });
+  tone(c, { freq: 1568, type: 'triangle', duration: 0.4, gain: 0.18, delay: notes.length * 0.09 });
+}
+
+// Somber descending sawtooth sting -- a mission failed (busted, wasted, or
+// the target vehicle destroyed -- see js/missions.js#MissionManager.failMission).
+export function playMissionFailed() {
+  const c = ensureContext();
+  if (!c) return;
+  const notes = [440, 349, 294, 220];
+  notes.forEach((freq, i) => {
+    tone(c, { freq, type: 'sawtooth', duration: 0.22, gain: 0.24, delay: i * 0.14 });
+  });
+}
+
 // ---------------------------------------------------------------------
 // Sustained loops -- horn (held), siren (wanted >= 1), fire (burning)
 // ---------------------------------------------------------------------
@@ -409,4 +440,185 @@ export function setFireActive(active) {
     lfo.stop(t0 + 0.32);
     fireNodes = null;
   }
+}
+
+let planeNodes = null;
+// Subtle -- this is a distant background prop drone, not a foreground SFX.
+const PLANE_PEAK_GAIN = 0.07;
+
+// Distant 8-bit single-prop hum for Brian's crop-duster flyover Easter egg
+// (see js/easter_eggs.js). Same persistent-nodes/gain-ride shape as
+// updateSiren above: call every frame with a `proximity` in [0, 1] (0 = no
+// live flyover in audible range; 1 = right underneath it) -- see
+// Game#computePlaneProximity. Routed through masterGain like everything
+// else, so it's silenced by the [M] mute toggle for free.
+export function updatePlaneHum(dt, proximity) {
+  const c = ensureContext();
+  if (!c) return;
+
+  if (proximity <= 0) {
+    if (planeNodes) {
+      const t0 = c.currentTime;
+      planeNodes.gain.gain.setTargetAtTime(0.0001, t0, 0.25);
+    }
+    return;
+  }
+
+  if (!planeNodes) {
+    const t0 = c.currentTime;
+    const osc = c.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(90, t0);
+    const lfo = c.createOscillator();
+    lfo.type = 'sine';
+    lfo.frequency.value = 11; // prop-blade flutter
+    const lfoGain = c.createGain();
+    lfoGain.gain.value = 14;
+    lfo.connect(lfoGain).connect(osc.frequency);
+    const gain = c.createGain();
+    gain.gain.setValueAtTime(0, t0);
+    osc.connect(gain).connect(masterGain);
+    osc.start(t0);
+    lfo.start(t0);
+    planeNodes = { osc, lfo, gain };
+  }
+
+  const p = proximity < 0 ? 0 : proximity > 1 ? 1 : proximity;
+  planeNodes.gain.gain.setTargetAtTime(p * PLANE_PEAK_GAIN, c.currentTime, 0.3);
+}
+
+// ---------------------------------------------------------------------
+// In-car radio -- 3 stations of converted 8-bit tracks, plus RADIO OFF
+// ---------------------------------------------------------------------
+
+// Cycle order (see js/game.js#cycleRadioStation, bound to [R]): each station
+// in turn, then RADIO_STATIONS.length itself stands for "RADIO OFF" so the
+// cycle wraps back to station 0 after it.
+const RADIO_STATIONS = [
+  {
+    name: 'VICE POP 98.4 FM',
+    tracks: ['./assets/music/pop_01.mp3', './assets/music/pop_02.mp3', './assets/music/pop_03.mp3'],
+  },
+  {
+    name: 'LEONIDA ROCK 106.7',
+    tracks: ['./assets/music/rock_01.mp3', './assets/music/rock_02.mp3', './assets/music/rock_03.mp3'],
+  },
+  {
+    name: 'OCEAN DRIVE 88.2',
+    tracks: ['./assets/music/rap_01.mp3', './assets/music/rap_02.mp3', './assets/music/rap_03.mp3'],
+  },
+];
+export const RADIO_OFF = RADIO_STATIONS.length;
+
+// Music sits well under the SFX gain levels above so gunfire/collisions/
+// sirens always read as the foreground sound.
+const MUSIC_VOLUME = 0.3;
+
+let musicGain = null;
+// One real <audio> element per track, created and wired into musicGain the
+// first time it's ever played, then kept forever -- createMediaElementSource
+// can only be called once per element, so each src is cached rather than
+// re-fetched/re-wired on every station switch.
+const trackElCache = new Map();
+
+let radioStationIndex = 0; // RADIO_STATIONS index, or RADIO_OFF
+let currentAudioEl = null;
+let currentPlayingStation = -1; // which station currentAudioEl belongs to
+
+function ensureMusicGain(c) {
+  if (musicGain) return musicGain;
+  musicGain = c.createGain();
+  musicGain.gain.value = MUSIC_VOLUME;
+  musicGain.connect(masterGain);
+  return musicGain;
+}
+
+function getTrackElement(c, src) {
+  let el = trackElCache.get(src);
+  if (el) return el;
+  el = new Audio(src);
+  el.preload = 'auto';
+  const source = c.createMediaElementSource(el);
+  source.connect(ensureMusicGain(c));
+  trackElCache.set(src, el);
+  return el;
+}
+
+function stopCurrentTrack() {
+  if (currentAudioEl) {
+    currentAudioEl.onended = null;
+    currentAudioEl.pause();
+  }
+  currentAudioEl = null;
+  currentPlayingStation = -1;
+}
+
+function playStationTrack(stationIndex, trackIndex) {
+  const c = ensureContext();
+  if (!c) return;
+  const station = RADIO_STATIONS[stationIndex];
+  stopCurrentTrack();
+  const el = getTrackElement(c, station.tracks[trackIndex]);
+  el.currentTime = 0;
+  el.onended = () => {
+    playStationTrack(stationIndex, (trackIndex + 1) % station.tracks.length);
+  };
+  currentAudioEl = el;
+  currentPlayingStation = stationIndex;
+  el.play().catch(() => {});
+}
+
+// Starts a station playing -- a brand-new station (or the very first time
+// any station plays) picks a randomized track to open on; switching back to
+// a station that's mid-track and merely paused (the player got back in the
+// car) just resumes it right where it left off.
+function startStationPlayback(stationIndex) {
+  if (stationIndex === RADIO_OFF) {
+    stopCurrentTrack();
+    return;
+  }
+  if (currentPlayingStation === stationIndex && currentAudioEl) {
+    currentAudioEl.play().catch(() => {});
+    return;
+  }
+  const trackIndex = Math.floor(Math.random() * RADIO_STATIONS[stationIndex].tracks.length);
+  playStationTrack(stationIndex, trackIndex);
+}
+
+// Short retro tuning click/static -- a quick bandpassed noise sweep plus a
+// falling square blip -- played on every [R] station switch.
+function playRadioTune() {
+  const c = ensureContext();
+  if (!c) return;
+  noiseBurst(c, { duration: 0.1, filterType: 'bandpass', freq: 3200, freqEnd: 1100, q: 2.2, gain: 0.22 });
+  tone(c, { freq: 1900, freqEnd: 500, type: 'square', duration: 0.06, gain: 0.09, delay: 0.015 });
+}
+
+export function getRadioStationLabel(index) {
+  return index === RADIO_OFF ? 'RADIO OFF' : RADIO_STATIONS[index].name;
+}
+
+// [R] while driving -- advances to the next station (wrapping through
+// RADIO_OFF), plays the tuning click, and starts the new station playing.
+// Returns the new { index, label } for the HUD banner.
+export function cycleRadioStation() {
+  radioStationIndex = (radioStationIndex + 1) % (RADIO_STATIONS.length + 1);
+  playRadioTune();
+  startStationPlayback(radioStationIndex);
+  return { index: radioStationIndex, label: getRadioStationLabel(radioStationIndex) };
+}
+
+// Boarding any vehicle -- resumes whatever station was last selected.
+// radioStationIndex starts at 0 (VICE POP 98.4 FM), so a brand new game's
+// first ride opens on that station. Returns { index, label } for the HUD
+// banner.
+export function enterVehicleRadio() {
+  startStationPlayback(radioStationIndex);
+  return { index: radioStationIndex, label: getRadioStationLabel(radioStationIndex) };
+}
+
+// Exiting a vehicle -- cleanly pauses playback (not a hard stop) so getting
+// back in resumes mid-track rather than restarting the station.
+export function exitVehicleRadio() {
+  if (currentAudioEl) currentAudioEl.pause();
 }
