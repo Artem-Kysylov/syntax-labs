@@ -363,6 +363,7 @@ button { cursor: pointer; font-family: inherit; }
 
 .bento-section {
   padding-block: var(--space-24);
+  scroll-margin-top: 100px;
 }
 
 .bento-section > .container > .section-label {
