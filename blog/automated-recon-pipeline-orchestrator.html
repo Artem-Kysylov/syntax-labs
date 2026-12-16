@@ -1,0 +1,416 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+
+  <meta name="description" content="Inside recon.py: a Python orchestrator that chains subdomain enumeration, port scanning, header auditing, and config checking into one automated pipeline — real-time subprocess streaming, ANSI-safe live-host parsing, and a timestamped audit report. Part 5 of the Security Reconnaissance Suite." />
+  <link rel="icon" href="../favicon.svg" type="image/svg+xml" />
+
+  <meta property="og:type" content="article" />
+  <meta property="og:url" content="https://syntaxlabsapp.com/blog/automated-recon-pipeline-orchestrator.html" />
+  <meta property="og:title" content="Automated Recon Pipeline Orchestrator: Chaining Four Standalone Scripts Into One Audit-Ready Report — Syntax Labs" />
+  <meta property="og:description" content="Real-time subprocess streaming with subprocess.Popen, ANSI-safe live-host parsing, and a timestamped report — inside recon.py, the orchestrator that closes out the Security Reconnaissance Suite." />
+  <meta property="og:image" content="https://syntaxlabsapp.com/open-graph.png" />
+
+  <title>Automated Recon Pipeline Orchestrator: Chaining Four Standalone Scripts Into One Audit-Ready Report — Syntax Labs</title>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+
+  <link rel="stylesheet" href="../styles.css" />
+</head>
+
+<body>
+
+  <!-- ============================================================
+       HEADER
+       ============================================================ -->
+  <header class="site-header" role="banner">
+    <div class="container">
+
+      <!-- Logo -->
+      <a href="/" class="logo" aria-label="Syntax Labs — home">
+        <img src="/logo/logo.svg" alt="" class="logo__image" width="171" height="19" />
+      </a>
+
+      <!-- Navigation -->
+      <nav class="site-nav" role="navigation" aria-label="Primary navigation">
+
+        <!-- Twitter / X -->
+        <a
+          href="https://x.com/tabXport"
+          class="nav-link"
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label="Follow us on X (Twitter)"
+        >
+          <svg viewBox="0 0 24 24" fill="currentColor" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+            <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-4.714-6.231-5.401 6.231H2.741l7.73-8.835L1.254 2.25H8.08l4.265 5.638 5.9-5.638Zm-1.161 17.52h1.833L7.084 4.126H5.117L17.083 19.77Z"/>
+          </svg>
+          <span>Twitter</span>
+        </a>
+
+        <!-- YouTube -->
+        <a
+          href="https://www.youtube.com/@Artem_AlwaysBuilding"
+          class="nav-link"
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label="Watch us on YouTube"
+        >
+          <svg viewBox="0 0 24 24" fill="currentColor" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+            <path d="M23.495 6.205a3.007 3.007 0 0 0-2.088-2.088c-1.87-.501-9.396-.501-9.396-.501s-7.507-.01-9.396.501A3.007 3.007 0 0 0 .527 6.205a31.247 31.247 0 0 0-.522 5.805 31.247 31.247 0 0 0 .522 5.783 3.007 3.007 0 0 0 2.088 2.088c1.868.502 9.396.502 9.396.502s7.506 0 9.396-.502a3.007 3.007 0 0 0 2.088-2.088 31.247 31.247 0 0 0 .5-5.783 31.247 31.247 0 0 0-.5-5.805zM9.609 15.601V8.408l6.264 3.602z"/>
+          </svg>
+          <span>YouTube</span>
+        </a>
+
+        <!-- GitHub -->
+        <a
+          href="https://github.com/Artem-Kysylov"
+          class="nav-link"
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label="Find us on GitHub"
+        >
+          <svg viewBox="0 0 24 24" fill="currentColor" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+            <path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/>
+          </svg>
+          <span>GitHub</span>
+        </a>
+
+        <!-- itch.io -->
+        <a
+          href="https://artem-k1990.itch.io/"
+          class="nav-link"
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label="Play our games on itch.io"
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+            <line x1="6" x2="10" y1="12" y2="12"/>
+            <line x1="8" x2="8" y1="10" y2="14"/>
+            <line x1="15" x2="15.01" y1="13" y2="13"/>
+            <line x1="18" x2="18.01" y1="11" y2="11"/>
+            <path d="M17.32 5H6.68a4 4 0 0 0-3.978 3.59c-.006.052-.01.101-.017.152C2.604 9.416 2 14.456 2 16a3 3 0 0 0 3 3c1 0 1.5-.5 2-1l1.414-1.414A2 2 0 0 1 9.828 16h4.344a2 2 0 0 1 1.414.586L17 18c.5.5 1 1 2 1a3 3 0 0 0 3-3c0-1.545-.604-6.584-.685-7.258-.007-.05-.011-.1-.017-.151A4 4 0 0 0 17.32 5z"/>
+          </svg>
+          <span>itch.io</span>
+        </a>
+
+      </nav>
+    </div>
+  </header>
+
+  <!-- MAIN ARTICLE CONTENT -->
+  <main class="article-page">
+    <div class="article-container">
+
+      <a href="/" class="article-back">
+        ← Back to Syntax Labs
+      </a>
+
+      <header class="article-header">
+        <div class="journal-card__meta">
+          <span class="journal-tag">#cybersecurity</span>
+          <span class="journal-date">Dec 16, 2026 • 9 min read</span>
+        </div>
+        <h1 class="article-title">
+          Automated Recon Pipeline Orchestrator: Chaining Four Standalone Scripts Into One Audit-Ready Report
+        </h1>
+        <p style="color: #a1a1aa; font-size: 0.95rem;">By Artem Kysylov</p>
+      </header>
+
+      <!-- ARTICLE BODY -->
+      <article class="article-body">
+
+        <p>
+          Four parts into the Security Reconnaissance Suite, the toolkit was complete but the <em>workflow</em> wasn't. Running a real assessment meant launching <code>subdomain_enum.py</code>, reading its output, manually copy-pasting every live host into <code>port_scanner.py</code>, doing it again for <code>header_scanner.py</code>, and again for <code>config_checker.py</code> — four terminals, four sets of notes, and a final report that existed only in whatever scrollback hadn't been cleared yet. None of that is a tooling problem. It's a pipeline problem, and standalone scripts don't solve it no matter how good each one is individually.
+        </p>
+        <p>
+          <strong>Automated Recon Pipeline Orchestrator</strong> (<code>recon.py</code>) is the fifth and final part of the suite, and it's not a new scanner — it's the thing that turns the other four into one. Point it at a domain and it runs subdomain enumeration first, parses the live hosts straight out of that scan's own terminal output, feeds every one of them into the port scan, the header audit, and the config check, and writes everything — every stage, every line, every finding — into a single timestamped report. Below is how the pipeline itself is built, followed by a full run against <code>syntaxlabsapp.com</code>.
+        </p>
+
+        <h2>Why Chaining Beats Running Four Scripts by Hand</h2>
+        <p>
+          Each tool in the suite was deliberately built to do one thing — that's what makes each of them fast and easy to reason about on its own. But a real assessment was never "run <code>header_scanner.py</code> once." It's "find everything that's alive, then run every other check against everything that's alive" — and the moment that includes a non-trivial subdomain list, manual copy-pasting stops being a minor inconvenience and starts being where targets quietly get dropped.
+        </p>
+        <p>
+          A human relaying output between four CLI tools is also the weakest link in the chain for a second reason: nothing forces the handoff to happen consistently. Skip a host on the way from the enumerator to the port scanner and nothing errors — the scan just silently covers less ground than it looks like it does. A pipeline that reads Stage 1's own output and feeds it forward programmatically doesn't have that failure mode, because there's no manual step left for a target to fall out of.
+        </p>
+
+        <blockquote>
+          "Four scanners that each do one job well are still four separate opinions about a target until something makes them agree on the same list of hosts and writes down what each of them found. That something is the pipeline, not another scanner."
+        </blockquote>
+
+        <h2>Architecture Overview</h2>
+        <p>
+          <code>recon.py</code> runs as a strict four-stage pipeline against a single target domain. Stage 1 is the only one that talks to the domain directly — everything after it operates on the live-host list that Stage 1's own output produced, not on the original domain string:
+        </p>
+
+        <div class="article-code-block">
+          <div class="article-code-block__header">
+            <span class="article-code-block__filename">recon.py — pipeline flow</span>
+            <span class="article-code-block__lang">Architecture</span>
+          </div>
+          <pre><code>                    Target Domain
+                          │
+                          ▼
+          ┌───────────────────────────────────┐
+          │  [1/4] subdomain_enum.py           │   passive (crt.sh) +
+          │                                    │   active DNS brute-force
+          └──────────────────┬──────────────────┘
+                             │  parse every "[LIVE] &lt;host&gt;" line,
+                             │  strip ANSI escape codes, dedupe
+                             ▼
+                  live subdomain queue
+                             │
+        ┌────────────────────┼─────────────────────┐
+        ▼                    ▼                     ▼
+┌───────────────┐  ┌──────────────────┐  ┌──────────────────────┐
+│ [2/4]          │  │ [3/4]            │  │ [4/4]                │
+│ port_scanner.py│  │ header_scanner.py│  │ config_checker.py    │
+└───────┬────────┘  └─────────┬─────────┘  └───────────┬───────────┘
+        │                     │                         │
+        └──────────┬──────────┴─────────────┬───────────┘
+                    ▼
+       reports/&lt;domain&gt;_&lt;timestamp&gt;.txt</code></pre>
+        </div>
+        <p>
+          Every stage's stdout gets streamed to the terminal in real time <em>and</em> recorded into an in-memory buffer as it runs — the same buffer that becomes the final report once all four stages finish. Nothing about the report is reconstructed after the fact; it's assembled from exactly what each child process actually printed.
+        </p>
+
+        <h2>Architecture &amp; Code Breakdown</h2>
+        <p>
+          Two mechanisms do almost all of the real work here: a subprocess runner that streams a child script's output live while still capturing it for the report, and a parser that turns Stage 1's raw terminal text back into a clean, deduplicated list of hosts the other three stages can consume. Here's how each one works.
+        </p>
+
+        <h3>1. Real-Time Subprocess Streaming</h3>
+        <p>
+          <code>subprocess.run()</code> would be the obvious choice if the only goal were capturing a child script's output — but it buffers everything until the process exits, which means watching a long header audit or port scan would mean staring at a blank terminal for however long that stage takes. <code>run_stage</code> uses <code>subprocess.Popen</code> instead, launched with <code>sys.executable -u</code> so the child's own stdout is unbuffered, and reads it line by line as it's produced.
+        </p>
+
+        <div class="article-code-block">
+          <div class="article-code-block__header">
+            <span class="article-code-block__filename">recon.py</span>
+            <span class="article-code-block__lang">Python</span>
+          </div>
+          <pre><code><span class="tok-kw">def</span> <span class="tok-fn">run_stage</span>(script: <span class="tok-fn">str</span>, *args: <span class="tok-fn">str</span>) -&gt; <span class="tok-fn">list</span>[<span class="tok-fn">str</span>]:
+    <span class="tok-com">"""sys.executable guarantees the same interpreter (and venv) that's</span>
+<span class="tok-com">    running recon.py also runs the child script. The -u flag forces</span>
+<span class="tok-com">    unbuffered stdout on the child's side — without it, Python buffers</span>
+<span class="tok-com">    an entire block of output before handing any of it back, which</span>
+<span class="tok-com">    would make "real-time" streaming a lie for anything that isn't</span>
+<span class="tok-com">    a TTY on the other end."""</span>
+    captured: <span class="tok-fn">list</span>[<span class="tok-fn">str</span>] = []
+    process = subprocess.Popen(
+        [sys.executable, <span class="tok-str">"-u"</span>, script, *args],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=<span class="tok-kw">True</span>,
+        bufsize=<span class="tok-num">1</span>,
+    )
+
+    <span class="tok-kw">assert</span> process.stdout <span class="tok-kw">is</span> <span class="tok-kw">not</span> <span class="tok-kw">None</span>
+    <span class="tok-kw">for</span> line <span class="tok-kw">in</span> process.stdout:
+        <span class="tok-fn">print</span>(line, end=<span class="tok-str">""</span>)        <span class="tok-com"># stream live to our own terminal</span>
+        captured.append(line.rstrip(<span class="tok-str">"\n"</span>))  <span class="tok-com"># and keep it for the report</span>
+
+    process.wait()
+    <span class="tok-kw">return</span> captured</code></pre>
+        </div>
+
+        <p>
+          <code>stderr=subprocess.STDOUT</code> matters as much as the <code>-u</code> flag: a child script that errors out mid-stage still has its traceback show up inline, in order, exactly where it happened — instead of silently going to a separate stream that the orchestrator never reads and the final report never mentions. <code>bufsize=1</code> on top of <code>text=True</code> is what makes the <code>for line in process.stdout</code> loop yield a line the moment it's available rather than once some internal buffer fills.
+        </p>
+
+        <h3>2. Parsing Live Hosts &amp; Stripping ANSI Escape Codes</h3>
+        <p>
+          <code>subdomain_enum.py</code> prints its results in color when it runs in a terminal — a <code>[LIVE]</code> tag that shows up green to a human is, byte-for-byte, a string wrapped in ANSI escape sequences like <code>\x1b[32m[LIVE]\x1b[0m</code>. That's invisible to the eye and fatal to a regex: <code>re.search(r"\[LIVE\]...")</code> run directly against that raw line simply never matches, because the literal text isn't <code>[LIVE]</code> — it's <code>[LIVE]</code> wrapped in a handful of control characters a human terminal renderer swallows and a regex engine doesn't.
+        </p>
+
+        <div class="article-code-block">
+          <div class="article-code-block__header">
+            <span class="article-code-block__filename">recon.py</span>
+            <span class="article-code-block__lang">Python</span>
+          </div>
+          <pre><code><span class="tok-com"># Matches any SGR color/style escape (\x1b[...m) — the exact family</span>
+<span class="tok-com"># of codes subdomain_enum.py uses to color its [LIVE] / [DEAD] tags.</span>
+ANSI_ESCAPE_RE = re.<span class="tok-fn">compile</span>(<span class="tok-fn">r</span><span class="tok-str">"\x1b\[[0-9;]*m"</span>)
+
+
+<span class="tok-kw">def</span> <span class="tok-fn">extract_live_hosts</span>(stage1_lines: <span class="tok-fn">list</span>[<span class="tok-fn">str</span>]) -&gt; <span class="tok-fn">list</span>[<span class="tok-fn">str</span>]:
+    <span class="tok-com">"""Strip color codes before matching, not after — a [LIVE] tag that's</span>
+<span class="tok-com">    still wrapped in escape sequences fails the regex silently, which</span>
+<span class="tok-com">    is the kind of bug that looks like "zero hosts found" instead of</span>
+<span class="tok-com">    an obvious crash."""</span>
+    hosts: <span class="tok-fn">list</span>[<span class="tok-fn">str</span>] = []
+    seen: <span class="tok-fn">set</span>[<span class="tok-fn">str</span>] = <span class="tok-fn">set</span>()
+
+    <span class="tok-kw">for</span> raw_line <span class="tok-kw">in</span> stage1_lines:
+        line = ANSI_ESCAPE_RE.sub(<span class="tok-str">""</span>, raw_line)
+        match = re.search(<span class="tok-fn">r</span><span class="tok-str">"\[LIVE\]\s+([a-zA-Z0-9.-]+\.[a-zA-Z]{2,})"</span>, line)
+        <span class="tok-kw">if</span> <span class="tok-kw">not</span> match:
+            <span class="tok-kw">continue</span>
+
+        <span class="tok-com"># crt.sh and the active DNS brute-force frequently resolve the</span>
+        <span class="tok-com"># same host twice — dedupe here so Stage 2 never scans one</span>
+        <span class="tok-com"># target's ports or headers more than once.</span>
+        host = match.group(<span class="tok-num">1</span>).lower()
+        <span class="tok-kw">if</span> host <span class="tok-kw">not</span> <span class="tok-kw">in</span> seen:
+            seen.add(host)
+            hosts.append(host)
+
+    <span class="tok-kw">return</span> hosts</code></pre>
+        </div>
+
+        <p>
+          This is also exactly why the final report is written out as clean plain text rather than a dump of the raw captured lines: every report line passes through the same ANSI-stripping step before it's saved, so a <code>.txt</code> file opened later in a plain editor reads the way the terminal looked, not like a string of <code>\x1b[...m</code> garbage. A report meant to be read six months from now, possibly by someone who wasn't at a terminal when the scan ran, has to survive losing its color entirely.
+        </p>
+
+        <h2>Full Pipeline Run on syntaxlabsapp.com</h2>
+        <p>
+          A single invocation — <code>python3 recon.py syntaxlabsapp.com</code> — is enough to run the entire suite end to end. Stage 1 enumerates subdomains and prints its own colored <code>[LIVE]</code> / <code>[DEAD]</code> output as it goes; the moment it finishes, <code>recon.py</code> strips the color, parses out every live host, and prints a queued-targets summary before Stage 2 even starts.
+        </p>
+
+        <figure class="article-figure">
+          <div class="article-figure__placeholder">
+            <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+              <rect x="3" y="4" width="18" height="16" rx="2" />
+              <path d="M3 9h18" />
+              <path d="M7 13l2.5 2-2.5 2" />
+              <path d="M12.5 17h4" />
+            </svg>
+            <span class="article-figure__placeholder-text">
+              TODO: drop in screenshot — Stage [1/4] Subdomain Enumeration and Stage [2/4] Port Scanning, including the queued live-targets summary
+            </span>
+          </div>
+          <figcaption>Stages 1/4 and 2/4 of recon.py against syntaxlabsapp.com — live hosts parsed from Stage 1 queued directly into the port scan</figcaption>
+        </figure>
+
+        <p>
+          Every live host queued out of Stage 1 then runs through Stage 2's port scan, Stage 3's header audit, and Stage 4's sensitive-file check in turn — each one streaming its own output exactly as if it had been launched by hand, with <code>run_stage</code> capturing every line underneath. The run finishes by confirming where the merged report landed on disk.
+        </p>
+
+        <figure class="article-figure">
+          <div class="article-figure__placeholder">
+            <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+              <rect x="3" y="4" width="18" height="16" rx="2" />
+              <path d="M3 9h18" />
+              <path d="M7 13l2.5 2-2.5 2" />
+              <path d="M12.5 17h4" />
+            </svg>
+            <span class="article-figure__placeholder-text">
+              TODO: drop in screenshot — Stage [3/4] Security Headers Audit, Stage [4/4] Sensitive Files &amp; Config Check, and the final saved-report confirmation
+            </span>
+          </div>
+          <figcaption>Stages 3/4 and 4/4 of recon.py against syntaxlabsapp.com — the run closes with the report path written to reports/syntaxlabsapp.com_&lt;timestamp&gt;.txt</figcaption>
+        </figure>
+
+        <h2>What a Pipeline Buys You That Four Scripts Can't</h2>
+        <p>
+          None of the four underlying scanners got smarter by being wired together — the value here is entirely in the handoff and the record it leaves behind. Running the suite against the same domain next month produces a new timestamped file sitting right next to this month's, which is what turns a one-off scan into something a diff can actually compare. And because the report is built from the same captured lines that streamed to the terminal, there's no gap between "what the scan found" and "what got written down" for a finding to quietly fall into.
+        </p>
+        <p>
+          That's also the point where this stops being four separate command-line habits and starts being the kind of thing a cron job, a CI step, or a SOC's weekly recon pass can call unattended — one command in, one audit-ready file out, with every stage's own voice still intact inside it.
+        </p>
+
+        <!-- Repository CTA -->
+        <div class="article-cta-card">
+          <span class="cta-badge">Part 5 of 5 — Security Reconnaissance Suite</span>
+          <h3>recon.py — Now on GitHub</h3>
+          <p>Full source, zero third-party dependencies beyond what the four underlying scanners already use. Clone it, point it at a domain you're authorized to test, and read the merged report yourself.</p>
+          <div class="cta-actions">
+            <a href="https://github.com/Artem-Kysylov/recon-pipeline" target="_blank" rel="noopener noreferrer" class="btn btn--primary">
+              View Source on GitHub
+              <svg width="14" height="14" viewBox="0 0 14 14" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+                <path d="M3 7H11M11 7L7.5 3.5M11 7L7.5 10.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </a>
+          </div>
+        </div>
+
+        <!-- Series Navigation -->
+        <div class="series-nav">
+          <p class="series-nav__title">Security Reconnaissance Suite — 5-Part Series</p>
+          <ul class="series-nav__list">
+            <li class="series-nav__item">
+              <a href="http-security-headers-analyzer.html" class="series-nav__label series-nav__label--link">
+                <span class="series-nav__index">01</span>HTTP Security Headers Analyzer
+              </a>
+              <span class="badge badge--read"><span class="badge__dot"></span>Available</span>
+            </li>
+            <li class="series-nav__item">
+              <a href="sensitive-files-config-checker.html" class="series-nav__label series-nav__label--link">
+                <span class="series-nav__index">02</span>Sensitive Files &amp; Config Checker
+              </a>
+              <span class="badge badge--read"><span class="badge__dot"></span>Available</span>
+            </li>
+            <li class="series-nav__item">
+              <a href="hybrid-subdomain-enumerator.html" class="series-nav__label series-nav__label--link">
+                <span class="series-nav__index">03</span>Hybrid Subdomain Enumerator
+              </a>
+              <span class="badge badge--read"><span class="badge__dot"></span>Available</span>
+            </li>
+            <li class="series-nav__item">
+              <a href="multi-threaded-port-banner-scanner.html" class="series-nav__label series-nav__label--link">
+                <span class="series-nav__index">04</span>Multi-Threaded Port &amp; Banner Scanner
+              </a>
+              <span class="badge badge--read"><span class="badge__dot"></span>Available</span>
+            </li>
+            <li class="series-nav__item series-nav__item--active">
+              <span class="series-nav__label"><span class="series-nav__index">05</span>Automated Recon Pipeline Orchestrator</span>
+              <span class="badge badge--active"><span class="badge__dot"></span>Reading now</span>
+            </li>
+          </ul>
+        </div>
+
+      </article>
+
+      <!-- Social CTA -->
+      <div class="article-cta-card">
+        <span class="cta-badge">Follow the Journey</span>
+        <h3>Building in Public on YouTube &amp; X</h3>
+        <p>I document my transition to cybersecurity, Python automation, and retro devlogs in real-time. Join the community!</p>
+        <div class="cta-actions">
+          <a href="https://www.youtube.com/@Artem_AlwaysBuilding" target="_blank" rel="noopener noreferrer" class="btn btn--primary">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path d="M23.495 6.205a3.007 3.007 0 0 0-2.088-2.088c-1.87-.501-9.396-.501-9.396-.501s-7.507-.01-9.396.501A3.007 3.007 0 0 0 .527 6.205a31.247 31.247 0 0 0-.522 5.805 31.247 31.247 0 0 0 .522 5.783 3.007 3.007 0 0 0 2.088 2.088c1.868.502 9.396.502 9.396.502s7.506 0 9.396-.502a3.007 3.007 0 0 0 2.088-2.088 31.247 31.247 0 0 0 .5-5.783 31.247 31.247 0 0 0-.5-5.805zM9.609 15.601V8.408l6.264 3.602z"/>
+            </svg>
+            Subscribe on YouTube
+          </a>
+          <a href="https://x.com/tabXport" target="_blank" rel="noopener noreferrer" class="btn btn--ghost">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-4.714-6.231-5.401 6.231H2.741l7.73-8.835L1.254 2.25H8.08l4.265 5.638 5.9-5.638Zm-1.161 17.52h1.833L7.084 4.126H5.117L17.083 19.77Z"/>
+            </svg>
+            Follow on X
+          </a>
+        </div>
+      </div>
+
+    </div>
+  </main>
+
+<!-- ============================================================
+       FOOTER
+       ============================================================ -->
+  <footer class="site-footer" role="contentinfo">
+    <div class="container">
+
+      <div class="footer-left">
+        <img src="/logo/logo.svg" alt="Syntax Labs" class="footer-logo" width="171" height="19" />
+        <span class="footer-copy">© 2026 Syntax Labs. All rights reserved.</span>
+        <a href="https://github.com/Artem-Kysylov/syntax-labs-vanilla-template" class="footer-template-link" target="_blank" rel="noopener noreferrer">Built with Syntax Vanilla Template</a>
+      </div>
+
+      <nav class="footer-nav" aria-label="Footer navigation">
+        <a href="/privacy.html" class="footer-link">Privacy Policy</a>
+        <a href="/terms.html" class="footer-link">Terms of Use</a>
+        <a href="mailto:hello@syntaxlabsapp.com" class="footer-link">Contact</a>
+      </nav>
+
+    </div>
+  </footer>
+
+</body>
+</html>
