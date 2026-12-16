@@ -1,0 +1,334 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+
+  <meta name="description" content="Inspecting DNS records, raw TCP sockets, Host-based virtual hosting, and TLS 1.3 handshakes using dig, netcat, and curl — the kickoff post for Level 2: Cyber Foundations & Web Basics." />
+  <link rel="icon" href="../favicon.svg" type="image/svg+xml" />
+
+  <meta property="og:type" content="article" />
+  <meta property="og:url" content="https://syntaxlabsapp.com/blog/what-happens-on-the-wire-tcp-ip-dns-tls.html" />
+  <meta property="og:title" content="What Happens on the Wire: TCP/IP, DNS, and TLS Under the Hood — Syntax Labs" />
+  <meta property="og:description" content="Inspecting DNS records, raw TCP sockets, Host-based virtual hosting, and TLS 1.3 handshakes using dig, netcat, and curl." />
+  <meta property="og:image" content="https://syntaxlabsapp.com/open-graph.png" />
+
+  <title>What Happens on the Wire: TCP/IP, DNS, and TLS Under the Hood — Syntax Labs</title>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+
+  <link rel="stylesheet" href="../styles.css" />
+</head>
+
+<body>
+
+  <!-- ============================================================
+       HEADER
+       ============================================================ -->
+  <header class="site-header" role="banner">
+    <div class="container">
+
+      <!-- Logo -->
+      <a href="/" class="logo" aria-label="Syntax Labs — home">
+        <img src="/logo/logo.svg" alt="" class="logo__image" width="171" height="19" />
+      </a>
+
+      <!-- Navigation -->
+      <nav class="site-nav" role="navigation" aria-label="Primary navigation">
+
+        <!-- Twitter / X -->
+        <a
+          href="https://x.com/tabXport"
+          class="nav-link"
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label="Follow us on X (Twitter)"
+        >
+          <svg viewBox="0 0 24 24" fill="currentColor" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+            <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-4.714-6.231-5.401 6.231H2.741l7.73-8.835L1.254 2.25H8.08l4.265 5.638 5.9-5.638Zm-1.161 17.52h1.833L7.084 4.126H5.117L17.083 19.77Z"/>
+          </svg>
+          <span>Twitter</span>
+        </a>
+
+        <!-- GitHub -->
+        <a
+          href="https://github.com/Artem-Kysylov"
+          class="nav-link"
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label="Find us on GitHub"
+        >
+          <svg viewBox="0 0 24 24" fill="currentColor" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+            <path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/>
+          </svg>
+          <span>GitHub</span>
+        </a>
+
+      </nav>
+    </div>
+  </header>
+
+  <!-- MAIN ARTICLE CONTENT -->
+  <main class="article-page">
+    <div class="article-container">
+
+      <a href="/" class="article-back">
+        ← Back to Syntax Labs
+      </a>
+
+      <header class="article-header">
+        <div class="journal-card__meta">
+          <span class="journal-tag">#networking</span>
+          <span class="journal-date">Dec 16, 2026 • 10 min read</span>
+        </div>
+        <span class="cta-badge" style="margin-bottom: 12px;">Cyber Foundations • Networking</span>
+        <h1 class="article-title">
+          What Happens on the Wire: TCP/IP, DNS, and TLS Under the Hood
+        </h1>
+        <p style="color: #a1a1aa; font-size: 0.95rem;">By Artem Kysylov</p>
+      </header>
+
+      <!-- ARTICLE BODY -->
+      <article class="article-body">
+
+        <p>
+          Five parts into the Security Reconnaissance Suite, every script in that toolkit has been doing something slightly dishonest: hiding the network from me. <code>requests.get()</code> resolves a hostname, opens a socket, negotiates TLS, and parses a response — and gives back a single object as if none of that happened. <code>socket.connect_ex()</code> in <code>port_scanner.py</code> is a little more honest about the TCP handshake underneath it, but it still never shows the actual bytes crossing the wire. That's the right call for a tool meant to ship — but it's also exactly why a real scan against a real target eventually throws a <code>ConnectTimeout</code>, a <code>ReadTimeout</code>, or just comes back with a port that looks closed when it isn't, and the library gives you no way to tell which of three or four very different network events actually happened.
+        </p>
+        <p>
+          This is the first post in <strong>Level 2: Cyber Foundations &amp; Web Basics</strong> — a shift from writing Python around the network to looking directly at it. No <code>requests</code>, no <code>socket</code> module, no abstractions standing between the command and the wire. Just <code>dig</code>, <code>nc</code>, and <code>curl</code>, pointed at <code>syntaxlabsapp.com</code> itself, reading exactly what comes back.
+        </p>
+
+        <h2>The TCP/IP Stack, Mapped to What Level 1 Already Touched</h2>
+        <p>
+          Every Level 1 script was already operating somewhere in this stack — it just never had to say so. Laying the four TCP/IP layers out next to the protocols involved and the script that quietly depended on each one makes the abstraction Level 1 was standing on visible for the first time.
+        </p>
+
+        <div class="article-table-wrap">
+          <table class="article-table">
+            <thead>
+              <tr>
+                <th>TCP/IP Layer</th>
+                <th>Protocol(s)</th>
+                <th>What It Actually Does</th>
+                <th>Level 1 Script Riding on It</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Application</td>
+                <td><code>HTTP</code>, <code>DNS</code>, <code>TLS</code></td>
+                <td>Human-meaningful work: resolve a name, encrypt the channel, ask for a resource</td>
+                <td><code>header_scanner.py</code>, <code>config_checker.py</code> — everything built on <code>requests</code></td>
+              </tr>
+              <tr>
+                <td>Transport</td>
+                <td><code>TCP</code></td>
+                <td>Three-way handshake, ports, ordered and reliable delivery over an unreliable network</td>
+                <td><code>port_scanner.py</code> — every <code>socket.connect_ex()</code> call</td>
+              </tr>
+              <tr>
+                <td>Internet</td>
+                <td><code>IP</code></td>
+                <td>Addressing and routing a packet hop-to-hop toward a destination, nothing more</td>
+                <td>Invisible to all five — but it's the address DNS was resolving toward</td>
+              </tr>
+              <tr>
+                <td>Network Access</td>
+                <td>Ethernet / Wi-Fi, ARP</td>
+                <td>Framing bits for the physical medium and mapping them to hardware addresses</td>
+                <td>None — below userland, handled entirely by the OS and the NIC</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p>
+          <code>TLS</code> is the one entry worth a second look: it isn't a separate layer so much as a wrapper that sits directly on top of <code>TCP</code>, before <code>HTTP</code> ever gets to run. That ordering — handshake, <em>then</em> encryption, <em>then</em> the actual request — is exactly what makes port 443 behave so differently from port 80 later in this post.
+        </p>
+
+        <h2>DNS Resolution &amp; Anycast Routing</h2>
+        <p>
+          <code>subdomain_enum.py</code> called Python's resolver dozens of times per run and only ever printed <code>[LIVE]</code> or <code>[DEAD]</code>. <code>dig</code> shows what that resolver was actually doing: walking a chain of record types until it reaches something that can route a packet. An <code>A</code> record maps a name straight to an IPv4 address. A <code>CNAME</code> doesn't — it's an alias, pointing one name at another name that still needs its own lookup. A <code>TXT</code> record carries arbitrary text, most often used for domain ownership proofs and mail policy (SPF, DKIM) rather than anything that routes traffic. And a wildcard record — <code>*.domain.com</code> — is a catch-all: it answers for <em>any</em> subdomain that doesn't exist yet, which is precisely why <code>subdomain_enum.py</code> has to probe a random, almost-certainly-unregistered name first and treat a real answer as a false-positive trap rather than a discovery.
+        </p>
+
+        <div class="article-code-block">
+          <div class="article-code-block__header">
+            <span class="article-code-block__filename">terminal</span>
+            <span class="article-code-block__lang">Shell</span>
+          </div>
+          <pre><code>$ dig +short syntaxlabsapp.com A
+216.198.79.65
+64.29.17.65
+
+$ dig +short www.syntaxlabsapp.com CNAME
+c8b47c4a849c67d8.vercel-dns-017.com.
+
+$ dig +short random-sub-999.syntaxlabsapp.com A
+<span class="tok-com"># (no output — no wildcard DNS configured on this zone)</span></code></pre>
+        </div>
+
+        <figure class="article-figure">
+          <img src="assets/net-internals-dig.png" alt="Terminal output of dig showing A records and Vercel CNAME alias for syntaxlabsapp.com" width="1220" height="162" loading="lazy" />
+          <figcaption>Inspecting Anycast IPv4 addresses and CNAME delegation with dig +short.</figcaption>
+        </figure>
+
+        <p>
+          Two things stand out in that output. First, the apex domain resolves to <em>two</em> IPv4 addresses, not one — that's Anycast: the same IP announced from multiple edge locations, with ordinary BGP routing sending a client to whichever one is topologically closest, no load balancer required on our end. Second, <code>www</code> doesn't resolve to an IP at all — it's a <code>CNAME</code> delegating to a Vercel-owned hostname, which means the actual IP lookup for <code>www.syntaxlabsapp.com</code> happens one level further down a chain our own zone doesn't control past that point.
+        </p>
+
+        <blockquote>
+          "A library's <code>resolve()</code> call returns one string. <code>dig</code> shows you the chain of aliases and the handful of Anycast addresses that string was actually hiding."
+        </blockquote>
+
+        <h2>The TCP Three-Way Handshake &amp; Host-Based Virtual Hosting</h2>
+        <p>
+          <code>port_scanner.py</code> reported ports as <code>OPEN</code>, <code>CLOSED</code>, or silently missing from its results, which was really three different TCP outcomes wearing one label. <code>OPEN</code> means the three-way handshake completed: a <code>SYN</code> out, a <code>SYN-ACK</code> back, our <code>ACK</code> closing the loop. <code>CLOSED</code> means the handshake got an immediate answer anyway — a <code>RST</code> packet, the remote host actively telling us nothing is listening on that port. <code>FILTERED</code> is the quiet one: no <code>SYN-ACK</code>, no <code>RST</code>, nothing — a firewall dropped the <code>SYN</code> on the floor, and the only way to notice is the connection attempt timing out instead of failing fast. That's the exact distinction a Python <code>ConnectTimeout</code> is collapsing into a single exception type.
+        </p>
+        <p>
+          Completing a handshake only gets you a TCP stream to an IP address — it says nothing about which <em>site</em> you're talking to. One IP can serve millions of domains because HTTP/1.1 requires a <code>Host</code> header on every request, and the server routes purely on that string. <code>nc</code> makes this explicit by sending the handshake and the HTTP request as raw, separately-typed bytes, with nothing filling in the <code>Host</code> header on our behalf:
+        </p>
+
+        <div class="article-code-block">
+          <div class="article-code-block__header">
+            <span class="article-code-block__filename">terminal</span>
+            <span class="article-code-block__lang">Shell</span>
+          </div>
+          <pre><code>$ (printf <span class="tok-str">"HEAD / HTTP/1.1\r\nHost: syntaxlabsapp.com\r\nConnection: close\r\n\r\n"</span>; sleep 1) | nc 216.198.79.65 80
+HTTP/1.0 308 Permanent Redirect
+Content-Type: text/plain
+Location: https://syntaxlabsapp.com/
+Refresh: 0;url=https://syntaxlabsapp.com/
+server: Vercel
+
+$ (printf <span class="tok-str">"HEAD / HTTP/1.1\r\nHost: fake-target.com\r\nConnection: close\r\n\r\n"</span>; sleep 1) | nc 216.198.79.65 80
+HTTP/1.1 404 Not Found
+Content-Type: text/plain; charset=utf-8
+Server: Vercel
+X-Vercel-Error: DEPLOYMENT_NOT_FOUND
+Connection: close</code></pre>
+        </div>
+
+        <figure class="article-figure">
+          <img src="assets/net-internals-nc-vhost.png" alt="Raw TCP socket requests via netcat demonstrating HTTP Host header virtual host routing" width="1526" height="496" loading="lazy" />
+          <figcaption>Sending raw HTTP requests over netcat to the same IP: valid Host returns 308, unknown Host returns 404 DEPLOYMENT_NOT_FOUND.</figcaption>
+        </figure>
+
+        <p>
+          Same destination IP, same port, same TCP handshake — two completely different outcomes decided entirely by one header's value. A <code>Host</code> the edge network actually has a deployment for gets a <code>308</code> forcing the connection onto HTTPS; a <code>Host</code> it doesn't recognize gets a <code>404</code> with <code>X-Vercel-Error: DEPLOYMENT_NOT_FOUND</code> — the platform's own confirmation that routing, not reachability, decided the response. This is also the mechanism <code>header_scanner.py</code> and <code>config_checker.py</code> lean on without ever naming it: every request <code>requests</code> sends already carries a correct <code>Host</code> header, quietly, because it parsed one out of the URL before the socket was even opened.
+        </p>
+
+        <h2>Inside TLS 1.3 &amp; HTTP/2</h2>
+        <p>
+          Port 80 in that last example handed back plain text instantly. Port 443 won't — and that asymmetry is exactly what made <code>port_scanner.py</code>'s banner grabber go quiet against it during Level 1. The scanner opens the TCP connection, then waits for the server to say something first. On port 443, nothing will, because there's nothing to say yet: the server is waiting for a binary <code>TLS ClientHello</code>, including SNI (which hostname this connection is even for), before it will speak a single byte of HTTP. <code>curl -vI</code> performs that handshake properly and prints every step of it:
+        </p>
+
+        <div class="article-code-block">
+          <div class="article-code-block__header">
+            <span class="article-code-block__filename">terminal</span>
+            <span class="article-code-block__lang">Shell</span>
+          </div>
+          <pre><code>$ curl -vI https://www.syntaxlabsapp.com</code></pre>
+        </div>
+
+        <figure class="article-figure">
+          <img src="assets/net-internals-curl-tls.png" alt="Verbose curl output showing TLSv1.3 handshake, Let's Encrypt certificate verification, and ALPN HTTP/2 negotiation." width="1274" height="1032" loading="lazy" />
+          <figcaption>Verbose curl output showing TLSv1.3 handshake, Let's Encrypt certificate verification, and ALPN HTTP/2 negotiation.</figcaption>
+        </figure>
+
+        <p>
+          Reading top to bottom: <code>curl</code> connects to one of the Anycast addresses <code>dig</code> already surfaced, offers <code>h2,http/1.1</code> via ALPN during the <code>ClientHello</code>, and walks through the <code>TLSv1.3</code> state machine — server hello, certificate, cert verify, finished on both sides — before the connection reports itself as <code>SSL connection using TLSv1.3 / AEAD-CHACHA20-POLY1305-SHA256</code>. The certificate itself is issued by Let's Encrypt (<code>issuer: ... O=Let's Encrypt; CN=YR1</code>), valid for a 90-day window, with its <code>subjectAltName</code> matched against <code>www.syntaxlabsapp.com</code> before <code>curl</code> trusts anything it's about to send. Only after <code>SSL certificate verify ok.</code> does ALPN confirm the server accepted <code>h2</code>, and the actual <code>HEAD</code> request finally goes out — as HTTP/2 frames, not plain text headers.
+        </p>
+        <p>
+          The response side shows what that negotiation bought: an <code>HTTP/2 200</code>, followed by headers that plain-text HTTP/1.1 banner-grabbing would never have surfaced on its own.
+        </p>
+
+        <figure class="article-figure">
+          <img src="assets/net-internals-curl-headers.png" alt="HTTP/2 200 response headers showing HSTS, Vercel edge cache status, and CDN node routing." width="1074" height="986" loading="lazy" />
+          <figcaption>HTTP/2 200 response headers showing HSTS, Vercel edge cache status, and CDN node routing.</figcaption>
+        </figure>
+
+        <p>
+          <code>strict-transport-security: max-age=63072000</code> is the server telling every future visitor's browser to skip plain HTTP entirely for the next two years — the same policy <code>header_scanner.py</code> grades from Level 1, now visible as the raw header it actually is. <code>x-vercel-cache: HIT</code> and <code>x-vercel-id: fra1::rx9fs-...</code> confirm this specific response was served from a Frankfurt edge node's cache rather than round-tripping to an origin server — a detail that only exists because the request made it all the way through the TLS handshake first.
+        </p>
+
+        <h2>What Looking at the Wire Buys Level 2</h2>
+        <p>
+          None of this changes what the Level 1 suite does — <code>requests</code> and <code>socket</code> still handle DNS, handshakes, and TLS correctly and efficiently, and nothing here suggests reimplementing them. What changes is being able to name the exact layer a failure happened at: a <code>ConnectTimeout</code> now reads as a filtered port dropping a <code>SYN</code>, not a vague "couldn't connect." A silent port 443 banner grab now reads as a server correctly waiting for a <code>ClientHello</code> it never got, not a bug. That distinction is the actual foundation Level 2 builds on — before writing a raw HTTP client or a minimal server by hand, it helps to have already watched, byte for byte, what one looks like talking to a real edge network.
+        </p>
+
+        <!-- Level 2 CTA -->
+        <div class="article-cta-card">
+          <span class="cta-badge">Cyber Foundations • Networking — Level 2, Part 1</span>
+          <h3>Level 2: Cyber Foundations &amp; Web Basics</h3>
+          <p>A new arc, built on the same target. The four Level 1 scripts are still the lens — now we're looking at what they were quietly doing underneath the whole time.</p>
+          <div class="cta-actions">
+            <a href="https://github.com/Artem-Kysylov/recon-pipeline" target="_blank" rel="noopener noreferrer" class="btn btn--primary">
+              Revisit the Level 1 Recon Suite
+              <svg width="14" height="14" viewBox="0 0 14 14" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+                <path d="M3 7H11M11 7L7.5 3.5M11 7L7.5 10.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </a>
+          </div>
+        </div>
+
+        <!-- Series Navigation -->
+        <div class="series-nav">
+          <p class="series-nav__title">Level 2: Cyber Foundations &amp; Web Basics</p>
+          <ul class="series-nav__list">
+            <li class="series-nav__item">
+              <a href="automated-recon-pipeline-orchestrator.html" class="series-nav__label series-nav__label--link">
+                <span class="series-nav__index">00</span>Level 1 Finale — Automated Recon Pipeline Orchestrator
+              </a>
+              <span class="badge badge--read"><span class="badge__dot"></span>Available</span>
+            </li>
+            <li class="series-nav__item series-nav__item--active">
+              <span class="series-nav__label"><span class="series-nav__index">01</span>What Happens on the Wire: TCP/IP, DNS, and TLS Under the Hood</span>
+              <span class="badge badge--active"><span class="badge__dot"></span>Reading now</span>
+            </li>
+          </ul>
+        </div>
+
+      </article>
+
+      <!-- Social CTA -->
+      <div class="article-cta-card">
+        <span class="cta-badge">Follow the Journey</span>
+        <h3>Building in Public on X</h3>
+        <p>I document my transition to cybersecurity and Python automation in real-time. Join the community!</p>
+        <div class="cta-actions">
+          <a href="https://x.com/tabXport" target="_blank" rel="noopener noreferrer" class="btn btn--primary">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-4.714-6.231-5.401 6.231H2.741l7.73-8.835L1.254 2.25H8.08l4.265 5.638 5.9-5.638Zm-1.161 17.52h1.833L7.084 4.126H5.117L17.083 19.77Z"/>
+            </svg>
+            Follow on X
+          </a>
+        </div>
+      </div>
+
+    </div>
+  </main>
+
+<!-- ============================================================
+       FOOTER
+       ============================================================ -->
+  <footer class="site-footer" role="contentinfo">
+    <div class="container">
+
+      <div class="footer-left">
+        <img src="/logo/logo.svg" alt="Syntax Labs" class="footer-logo" width="171" height="19" />
+        <span class="footer-copy">© 2026 Syntax Labs. All rights reserved.</span>
+        <a href="https://github.com/Artem-Kysylov/syntax-labs-vanilla-template" class="footer-template-link" target="_blank" rel="noopener noreferrer">Built with Syntax Vanilla Template</a>
+      </div>
+
+      <nav class="footer-nav" aria-label="Footer navigation">
+        <a href="/privacy.html" class="footer-link">Privacy Policy</a>
+        <a href="/terms.html" class="footer-link">Terms of Use</a>
+        <a href="mailto:hello@syntaxlabsapp.com" class="footer-link">Contact</a>
+      </nav>
+
+    </div>
+  </footer>
+
+</body>
+</html>

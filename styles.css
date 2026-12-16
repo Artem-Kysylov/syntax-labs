@@ -1922,6 +1922,54 @@ button { cursor: pointer; font-family: inherit; }
 }
 
 /* ============================================================
+   ARTICLE TABLE
+   ============================================================ */
+
+.article-table-wrap {
+  margin: 32px 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  overflow-x: auto;
+  background: var(--bg-elevated);
+}
+
+.article-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+  white-space: nowrap;
+}
+
+.article-table th,
+.article-table td {
+  text-align: left;
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--border);
+}
+
+.article-table th {
+  font-size: var(--text-xs);
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.article-table td {
+  color: #d4d4d8;
+  white-space: normal;
+}
+
+.article-table td code {
+  white-space: nowrap;
+}
+
+.article-table tr:last-child td {
+  border-bottom: none;
+}
+
+/* ============================================================
    SERIES NAVIGATION
    ============================================================ */
 
